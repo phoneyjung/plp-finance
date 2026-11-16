@@ -40,6 +40,16 @@ h2 small{display:block;font-size:13px;font-weight:300;color:var(--muted);margin-
 .qb:active{transform:scale(.92)}
 .qb[disabled]{opacity:.3}
 .qn{min-width:24px;text-align:center;font-size:18px;font-weight:700}
+.drec{border-radius:13px;padding:10px 12px;margin:6px 0 4px;font-size:14.5px;line-height:1.5;
+  background:#FFF6E5;border:1px solid #F2E3C4;color:#7A5A1E}
+.drec b{font-weight:600}
+.drec.idle{background:var(--soft);border-color:var(--line);color:var(--muted)}
+.drec.ok{background:#EAF7EF;border-color:#CDE9D7;color:#1F6B41}
+.drec .dgo{display:block;width:100%;margin-top:8px;font-family:'Kanit';font-weight:600;font-size:15.5px;color:#fff;
+  background:var(--gold);border:none;border-radius:12px;padding:10px;cursor:pointer}
+.drec .dgo:active{transform:scale(.98)}
+.drec .more{display:block;margin-top:6px;padding-left:0}
+.drec small{display:block;font-size:13.5px;font-weight:400;opacity:.9}
 .temps{display:flex;gap:6px;margin:8px 0 2px;padding-left:2px}
 .tb{flex:1;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:7px 2px;
   font-family:'Kanit';font-size:14px;font-weight:500;cursor:pointer;text-align:center;color:var(--ink)}
@@ -252,6 +262,12 @@ label.fl span{font-weight:600}
     <div id="dryList"></div>
   </div>
 
+  <div class="card" id="detCard">
+    <h2>🧴 น้ำยาซัก · น้ำยาปรับผ้านุ่ม<small>ซื้อน้ำยาของร้านได้ ซองละ 5฿ · ไม่บังคับ</small></h2>
+    <div id="detRec"></div>
+    <div id="detList"></div>
+  </div>
+
   <div class="card">
     <h2><img class="ico-lg" src="ic-fold.png" alt="">บริการเสริม</h2>
     <div class="mrow">
@@ -318,6 +334,7 @@ label.fl span{font-weight:600}
     <div class="in" id="sumIn">
     <div class="sline"><span id="sumWash">ค่าซัก</span><b id="pWash">0฿</b></div>
     <div class="sline"><span id="sumDry">ค่าอบ</span><b id="pDry">0฿</b></div>
+    <div class="sline" id="rowDet" style="display:none"><span id="sumDet">ค่าน้ำยา</span><b id="pDet">0฿</b></div>
     <div class="sline" id="rowFold" style="display:none"><span>ฝากพับผ้า</span><b class="free">ฟรี</b></div>
     <div class="sline"><span>ค่าส่ง</span><b id="pShip">0฿</b></div>
     <div class="stot"><span>รวมทั้งหมด</span><b id="pTot">0฿</b></div>
@@ -398,8 +415,8 @@ function nextCode(){
 
 var SHOP = { name:'Teddy Wash & Dry สาขา 2 (ม.ศิลปากร)', oa:'@736vkujr' };
 var WASH = [
-  { kg:12, hint:'ผ้า 1 คน/สัปดาห์', p:{cold:50,warm:60,hot:70} , g:'ผ้าใส่ 1 คน ~1 สัปดาห์ (เสื้อ กางเกง ผ้าเช็ดตัว) · อย่าอัดแน่นเกิน 2 ใน 3 ของถัง ผ้าจะได้สะอาดทั่วถึง' },
-  { kg:17, hint:'ผ้านวม/กองใหญ่',   p:{cold:60,warm:70,hot:80} , g:'ผ้ากองใหญ่ ~2 ตะกร้า หรือผ้านวม 6 ฟุต 1 ผืน · อย่าอัดแน่นเกิน 2 ใน 3 ของถัง' }
+  { kg:12, hint:'ผ้า 1 คน/สัปดาห์', p:{cold:50,warm:60,hot:70} , rec:{det:2,soft:2}, g:'ผ้าใส่ 1 คน ~1 สัปดาห์ (เสื้อ กางเกง ผ้าเช็ดตัว) · อย่าอัดแน่นเกิน 2 ใน 3 ของถัง ผ้าจะได้สะอาดทั่วถึง' },
+  { kg:17, hint:'ผ้านวม/กองใหญ่',   p:{cold:60,warm:70,hot:80} , rec:{det:4,soft:4}, g:'ผ้ากองใหญ่ ~2 ตะกร้า หรือผ้านวม 6 ฟุต 1 ผืน · อย่าอัดแน่นเกิน 2 ใน 3 ของถัง' }
 ];
 var DRY  = [
   { kg:12, hint:'ผ้าทั่วไป', price:50 , g:'รับผ้าจากเครื่องซัก 12 กก. ได้พอดี 1 เครื่อง · ใส่ผ้าน้อยหน่อยจะแห้งไวขึ้น' },
@@ -481,12 +498,59 @@ function chg(k,i,d){
   var v=(st[k][i]||0)+d;
   if(v<0) v=0; if(v>9) v=9;
   st[k][i]=v;
-  if(k==='wash'){ if(!st.wt[i]) st.wt[i]='cold'; renderWash(); }
+  if(k==='wash'){ if(!st.wt[i]) st.wt[i]='cold'; renderWash(); detSync(); renderDet(); }
   else { if(!st.dt[i]) st.dt[i]='warm'; renderDry(); }
   calc();
 }
 function setT(k,i,t){ st[k][i]=t; (k==='wt'?renderWash:renderDry)(); calc(); }
 function tgG(k,i){ st[k][i]=!st[k][i]; (k==='gw'?renderWash:renderDry)(); }
+
+/* ===== 🧴 ซื้อน้ำยาร้าน (ซองละ 5฿) + จำนวนแนะนำตามเครื่องซักที่เลือก ===== */
+var DET = [ { k:'d', ico:'🧴', name:'น้ำยาซัก', price:5 }, { k:'s', ico:'🌸', name:'น้ำยาปรับผ้านุ่ม', price:5 } ];
+var DQ = { d:0, s:0, auto:false, open:false };   /* auto = ใส่ตามที่แนะนำ → เปลี่ยนจำนวนเครื่องแล้วปรับตามให้ */
+function detRec(){
+  var d=0,s=0;
+  WASH.forEach(function(m,i){ var q=st.wash[i]||0; if(q && m.rec){ d+=m.rec.det*q; s+=m.rec.soft*q; } });
+  return { d:d, s:s };
+}
+function detSync(){ if(DQ.auto){ var r=detRec(); DQ.d=r.d; DQ.s=r.s; if(!(r.d+r.s)) DQ.auto=false; } }
+function detUse(){ var r=detRec(); DQ.d=r.d; DQ.s=r.s; DQ.auto=true; renderDet(); calc(); if(navigator.vibrate) navigator.vibrate(20); }
+function detChg(k,d){
+  var v=(DQ[k]||0)+d; if(v<0) v=0; if(v>99) v=99;
+  DQ[k]=v; DQ.auto=false; renderDet(); calc();
+}
+function detTog(){ DQ.open=!DQ.open; renderDet(); }
+function renderDet(){
+  var r=detRec(), has=(r.d+r.s)>0, same=has && DQ.d===r.d && DQ.s===r.s;
+  var b='';
+  if(!has){
+    b='<div class="drec idle">💡 เลือกเครื่องซักด้านบนก่อน แล้วจะแนะนำจำนวนซองให้ค่ะ</div>';
+  }else{
+    var picked=[]; WASH.forEach(function(m,i){ var q=st.wash[i]||0; if(q) picked.push(m.kg+'&nbsp;กก.&nbsp;×'+q); });
+    var cost=r.d*DET[0].price+r.s*DET[1].price;
+    b='<div class="drec'+(same?' ok':'')+'">'
+      +'<small>'+(same?'✓ ใส่ตามที่แนะนำแล้ว':'💡 แนะนำสำหรับเครื่องซัก '+picked.join(' + '))+'</small>'
+      +'<b>น้ำยาซัก '+r.d+' ซอง · ปรับผ้านุ่ม '+r.s+' ซอง</b> ('+money(cost)+')'
+      +(same?'':'<button type="button" class="dgo" onclick="detUse()">ใส่ตามที่แนะนำ</button>')
+      +'<button type="button" class="more" onclick="detTog()">'+(DQ.open?'⌃ ซ่อน':'⌄ แนะนำจากอะไร?')+'</button>'
+      +'</div>';
+    if(DQ.open){
+      b+='<div class="moreTx">'+WASH.filter(function(m){ return m.rec; }).map(function(m){
+        return 'เครื่อง '+m.kg+'&nbsp;กก. = น้ำยาซัก '+m.rec.det+' + ปรับผ้านุ่ม '+m.rec.soft+' ซอง';
+      }).join('<br>')+'<br>ตามป้ายคำแนะนำของร้าน · ใช้น้ำยาปรับผ้านุ่มเท่ากับน้ำยาซัก</div>';
+    }
+  }
+  el('detRec').innerHTML=b;
+  var h='';
+  DET.forEach(function(x){
+    var q=DQ[x.k]||0, rc=r[x.k]||0;
+    h+='<div class="mrow'+(q>0?' sel':'')+'"><div class="mname"><b>'+x.ico+' '+x.name+'</b><i>'+x.price+'฿ / ซอง'+(rc? ' · แนะนำ '+rc+' ซอง':'')+'</i></div>'
+      +'<div class="qty"><button class="qb" '+(q<=0?'disabled':'')+' onclick="detChg(\''+x.k+'\',-1)">−</button>'
+      +'<span class="qn">'+q+'</span><button class="qb" onclick="detChg(\''+x.k+'\',1)">+</button></div></div>';
+  });
+  el('detList').innerHTML=h;
+}
+function detTotal(){ return (DQ.d||0)*DET[0].price+(DQ.s||0)*DET[1].price; }
 
 var MODE=null;
 var GEO=null, ZONE=null;
@@ -622,13 +686,17 @@ function calc(){
   el('sumDry').textContent  = 'ค่าอบ'+(dn?' ('+dn+' เครื่อง)':'');
   el('pWash').textContent = money(w);
   el('pDry').textContent  = money(dr);
+  var dt=detTotal(), dqn=(DQ.d||0)+(DQ.s||0);
+  el('rowDet').style.display = dqn? 'flex':'none';
+  el('sumDet').textContent = 'ค่าน้ำยา ('+dqn+' ซอง)';
+  el('pDet').textContent = money(dt);
   el('rowFold').style.display = fold? 'flex':'none';
   el('pShip').innerHTML = !picked
       ? '<span style="color:var(--muted);font-weight:400">ยังไม่ได้เลือก</span>'
       : (!needShip ? '<span class="free">ไม่มี (มาส่งเอง)</span>'
       : (ship==null ? '<span style="color:var(--muted);font-weight:400">ยังไม่ได้เลือกจุด</span>'
       : (promoFree ? '<span class="free">ส่งฟรี 🎉</span> <s style="opacity:.5">'+money(ZONE.price)+'</s>' : money(ship))));
-  var tot = w+dr+(ship||0);
+  var tot = w+dr+dt+(ship||0);
   setTot(tot);
   var none=(wn+dn)===0;
   el('empty').style.display = none? '':'none';
@@ -641,7 +709,7 @@ function calc(){
   el('st3').className='st'+(s3?' done':'');
   el('sl1').className='sl'+(s1?' done':'');
   el('sl2').className='sl'+(s2?' done':'');
-  return { w:w, wn:wn, dr:dr, dn:dn, ship:ship, fold:fold, sep:sep, tot:tot, mode:MODE, needShip:needShip, picked:picked };
+  return { w:w, wn:wn, dr:dr, dn:dn, det:dt, ship:ship, fold:fold, sep:sep, tot:tot, mode:MODE, needShip:needShip, picked:picked };
 }
 
 function build(){
@@ -665,6 +733,8 @@ function build(){
       L.push('🔥 อบ '+m.kg+'กก. ×'+q+' ('+tn+') — '+(m.price*q)+'฿');
     });
   }
+  if(DQ.d) L.push('🧴 น้ำยาซัก ×'+DQ.d+' ซอง — '+(DQ.d*DET[0].price)+'฿');
+  if(DQ.s) L.push('🌸 ปรับผ้านุ่ม ×'+DQ.s+' ซอง — '+(DQ.s*DET[1].price)+'฿');
   if(c.sep) L.push('🎨 แยกผ้าสี/ขาว');
   if(c.fold) L.push('🧺 พับผ้า — ฟรี');
   if(c.needShip){
@@ -729,6 +799,9 @@ function saveOrder(code,text){
     deliveryFee: c.ship||0,
     washItems: it.washItems,
     dryItems: it.dryItems,
+    detergentQty: DQ.d||0,
+    softenerQty: DQ.s||0,
+    extrasTotal: c.det||0,
     wantFold: !!c.fold,
     wantSeparate: !!c.sep,
     pickupTime: el('pick').value,
@@ -791,7 +864,7 @@ el('geoBtn').addEventListener('click',askGeo);
   });
 });
 
-renderWash(); renderDry(); calc();
+renderWash(); renderDry(); renderDet(); calc();
 
 /* ===== ตัวเลือกเวลารับผ้า: ตอนนี้–21:00 · หลัง 19:00 ได้ผ้าคืนวันถัดไป ===== */
 function pkCompute(nowMin){
