@@ -3267,7 +3267,7 @@ function ocPayCalc(pay,ym){
     if(!st || st.kind!=='partner') return 0;
     return (st.minHrs!=null && st.minHrs!=='')? Number(st.minHrs) : (cfg.partnerMinHrs!=null? Number(cfg.partnerMinHrs) : 5);
   };
-  const sickArr=m.sick||{};   /* 🤒 วันลาป่วย (แม่บ้าน: ได้เงิน ไม่นับ OT) — เติมจากแท็บเวลาอัตโนมัติ */
+  const sickArr=m.sick||{};   /* 🤒 วันลาป่วย/อุบัติเหตุ (แม่บ้าน + พนักงานประจำ: ได้เงิน ไม่ตัดเป็นวันหยุด · ไม่นับ OT/คอม) — เติมจากแท็บเวลาอัตโนมัติ */
   const shortDay={};   /* shortDay[d][id] = true ถ้าทำไม่ถึงขั้นต่ำ */
   for(let d=1;d<=nDays;d++){
     shortDay[d]={};
@@ -3322,7 +3322,8 @@ function ocPayCalc(pay,ym){
     const inMonth=(dt)=> !!dt && String(dt).slice(0,7)===ym;
     const partialMonth = inMonth(st.start) || inMonth(st.end);
     let sickDays=0;
-    if(isMaid){ for(let d=1;d<=nDays;d++){ if(((sickArr[d]||[]).indexOf(st.id))>=0 && perDay[d].ids.indexOf(st.id)<0) sickDays++; } }
+    /* เจ้าของสั่ง 1 ธ.ค. 69: อุบัติเหตุ/ลาป่วย ไม่ตัดเป็นวันหยุด — ใช้กับแม่บ้านและพนักงานประจำ (หุ้นส่วนคิดตามวันทำจริงเหมือนเดิม) */
+    if(isMaid || st.kind==='staff'){ for(let d=1;d<=nDays;d++){ if(((sickArr[d]||[]).indexOf(st.id))>=0 && perDay[d].ids.indexOf(st.id)<0) sickDays++; } }
     let base, offDays=nDays-(days+holDays), offExcess=0;
     let extraDays=0, extraRate=0;
     if(quota!=null && !isNaN(quota) && partialMonth){
@@ -3338,7 +3339,11 @@ function ocPayCalc(pay,ym){
       extraRate=(st.extraRate!==''&&st.extraRate!=null&&Number(st.extraRate)>0)? Number(st.extraRate) : dayRate;
       base=Math.max(0, Math.round(baseUsed - offExcess*dayRate + extraDays*extraRate));
     } else {
-      base=Math.round(baseUsed/(cfg.divisor||26)*days);
+      /* 🤒 พนักงานประจำ: วันลาป่วย/อุบัติเหตุ นับเป็นวันได้เงิน แต่เติมได้แค่ให้ครบฐาน (÷26) ไม่เกินเงินเดือน
+         · คอม/OT/เบี้ยขยัน ยังนับจากวันทำจริง */
+      const div=(cfg.divisor||26);
+      const sickCredit=Math.min(sickDays, Math.max(0, div-days));
+      base=Math.round(baseUsed/div*(days+sickCredit));
     }
     let otMin=0, missMin=0, missH=0;
     /* นับวันที่เข้าสาย — เทียบตารางงานของวันนั้นก่อน (months[ym].sched) ไม่มีค่อยใช้กะประจำในโปรไฟล์ */
@@ -3567,7 +3572,11 @@ function ocPayRanges(list){
 function ocPayAbsent(pay,ym,stId){
   const calc=ocPayCalc(pay,ym); const abs=[];
   const els=((pay.months[ym]||{}).els)||{};
-  for(let d=1;d<=calc.nDays;d++){ const pd=calc.perDay[d]; if(!pd||pd.ids.indexOf(stId)<0){ if(!((els[d]||{})[stId])) abs.push(d); } }
+  /* วันลาป่วย/อุบัติเหตุที่ได้เงิน ไม่นับเป็นวันหยุด (โชว์แยกเป็น "ลาป่วย N วัน") */
+  const sk=((pay.months[ym]||{}).sick)||{};
+  const row=(calc.rows||[]).find(function(x){ return x.st&&x.st.id===stId; });
+  const sickPaid=!!(row&&row.sickDays);
+  for(let d=1;d<=calc.nDays;d++){ const pd=calc.perDay[d]; if(!pd||pd.ids.indexOf(stId)<0){ if(sickPaid && (sk[d]||[]).indexOf(stId)>=0) continue; if(!((els[d]||{})[stId])) abs.push(d); } }
   return { n:abs.length, text:ocPayRanges(abs) };
 }
 /* OT/ขาด ต่อวัน (กติกาข้อ 1 · พ.ย. 69): ชั่วโมงทำจริง (หลังหักพัก) เทียบกะมาตรฐานของคนนั้น (10 ชม. หรือที่ตั้งรายคน)
@@ -3651,7 +3660,7 @@ async function ocPayPersonImage(pay,ym,stId){
   led.push({t:'row',label: r.quota!=null
       ? (r.partialMonth? ('ฐานเงินเดือน · 🌱 เริ่ม/ออกงานเดือนนี้ (ฐาน ÷ '+calc.nDays+' × '+(r.days+r.holDays+(r.sickDays||0))+' วัน)')
                        : ('ฐานเหมาเดือน (หยุด '+r.offDays+'/'+r.quota+' วัน'+(r.offExcess>0?' · เกิน '+r.offExcess+' วัน':'')+(r.extraDays>0?' · ทำแทนวันหยุด +'+r.extraDays+' วัน':'')+')'))
-      : ('ฐานเงินเดือน · เข้า '+r.days+' วัน'), val:r.base});
+      : ('ฐานเงินเดือน · เข้า '+r.days+' วัน'+(r.sickDays? (' + ลาป่วย/อุบัติเหตุ '+r.sickDays+' วัน (ไม่หัก)') : '')), val:r.base});
   if(!r.isMaid) led.push({t:'row',label:'คอมกองกลาง (แบ่งตามวันเข้ากะ)',val:r.com});
   if(!r.isMaid && (r.otH>0||r.otB>0)) led.push({t:'row',label:'OT '+(r.otH||0)+' ชม. × '+(pay.cfg.otMult||2)+' เท่า',val:r.otB});
   if(r.holPay>0) led.push({t:'row',label:'มาช่วยวันหยุด ค่าแรง ×2 ('+r.holDays+' วัน)',val:r.holPay});
