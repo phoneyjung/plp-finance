@@ -6791,6 +6791,7 @@ function lnPayCalc(pay, ym, shopId, fp){
       const pYm=lnPrevYm(ym), pN=ocPayDays(pYm), Fp=(F&&F._prev)||null;
       dayRate=rate/(cfg.divisor||26);
       weeks=[];
+      const tk=today();   /* วันที่ยังไม่ถึง (เดือนที่กำลังเดิน) = ยังไม่รู้ → ไม่หัก ไม่ให้ OT */
       let lastSun=0;
       for(let s=1;s<=nDays;s++){
         if(new Date(Y,M-1,s).getDay()!==0) continue;
@@ -6798,7 +6799,7 @@ function lnPayCalc(pay, ym, shopId, fp){
         let w=0,c=0,o=0,unk=0; const offs=[], sicks=[];
         for(let k=s-6;k<=s;k++){
           let stt, lab;
-          if(k>=1){ stt=dayStat[k]; lab=String(k); }
+          if(k>=1){ lab=String(k); stt=((ym+'-'+String(k).padStart(2,'0'))>tk)? null : dayStat[k]; }
           else {
             const pd=pN+k; lab=pd+'/'+(+pYm.slice(5));
             const dt=pYm+'-'+String(pd).padStart(2,'0');
@@ -7872,7 +7873,7 @@ function LnPayPanel({ shop, user, toast }){
                     {r.weeks.map(w=>(
                       <div key={w.to} className="flex justify-between gap-2">
                         <span>{w.from}–{w.to} · ทำ {w.w} วัน{w.o? ' · หยุด '+w.o+' ('+w.offs.join(', ')+')' : ''}{w.c? ' · ป่วย/อื่น '+w.c : ''}{w.unk? ' · ไม่มีข้อมูล '+w.unk : ''}</span>
-                        <b className="num" style={{color: w.extra? '#2E7D32' : (w.excess? '#B0483C' : 'var(--muted)')}}>{w.extra? 'OT +'+w.extra : (w.excess? 'หัก '+w.excess+' วัน' : 'ปกติ')}</b>
+                        <b className="num" style={{color: w.extra? '#2E7D32' : (w.excess? '#B0483C' : 'var(--muted)')}}>{w.extra? 'OT +'+w.extra : (w.excess? 'หัก '+w.excess+' วัน' : (w.unk>=7? 'ยังไม่ถึง' : (w.unk? 'ยังไม่ครบ 7 วัน' : 'ปกติ')))}</b>
                       </div>
                     ))}
                     {(r.tailDays||[]).length>0 && <div>วันที่ {r.tailDays.join(', ')} อยู่ในสัปดาห์ที่จบเดือนหน้า → ไปคิดเดือนหน้า</div>}
