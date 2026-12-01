@@ -6613,11 +6613,12 @@ const LN_SHOPS=[
 const lnShopInfo=(id)=> LN_SHOPS.find(x=>x.id===id) || LN_SHOPS[2];
 const LN_CFG_SEED=()=>({ pos:{}, diligMinDays:26, diligGrace:0, divisor:26, shiftHrs:11, otGrace:15 });
 /* ค่าตั้งต้นรายตำแหน่ง — หุ้นส่วน: ใช้กติกาขั้นต่ำ/วัน + ไม่หักชั่วโมงขาด */
+/* offMode: 'month' = หยุดได้ offQuota วัน/เดือน · 'week' = หยุดได้ offPerWeek วัน/สัปดาห์ (จ–อา คิดเป็นรายสัปดาห์) */
 const LN_PC_DEF=(posId)=>( posId==='partner'
-  ? { base:0, payMode:'day',   offQuota:4, extraRate:400, jobOn:0, jobRate:20, diligOn:1, dilig:500, ot:1, otMult:2, shiftHrs:11, deduct:0, minRule:1, minHrs:5 }
+  ? { base:0, payMode:'day',   offQuota:4, offMode:'month', offPerWeek:1, extraRate:400, jobOn:0, jobRate:20, diligOn:1, dilig:500, ot:1, otMult:2, shiftHrs:11, deduct:0, minRule:1, minHrs:5 }
   : posId==='maid'
-  ? { base:0, payMode:'month', offQuota:4, extraRate:400, jobOn:0, jobRate:20, diligOn:1, dilig:500, ot:0, otMult:2, shiftHrs:11, deduct:0, minRule:0, minHrs:5 }
-  : { base:0, payMode:'day',   offQuota:4, extraRate:400, jobOn:0, jobRate:20, diligOn:1, dilig:500, ot:1, otMult:2, shiftHrs:11, deduct:1, minRule:0, minHrs:5 });
+  ? { base:0, payMode:'month', offQuota:4, offMode:'month', offPerWeek:1, extraRate:400, jobOn:0, jobRate:20, diligOn:1, dilig:500, ot:0, otMult:2, shiftHrs:11, deduct:0, minRule:0, minHrs:5 }
+  : { base:0, payMode:'day',   offQuota:4, offMode:'month', offPerWeek:1, extraRate:400, jobOn:0, jobRate:20, diligOn:1, dilig:500, ot:1, otMult:2, shiftHrs:11, deduct:1, minRule:0, minHrs:5 });
 /* อ่าน option ของตำแหน่งในสาขานั้น (รองรับข้อมูลเก่าแบบ rates) */
 const lnPosCfg=(cfg,posId)=>{
   const raw=((cfg&&cfg.pos)||{})[posId]||{};
@@ -6626,7 +6627,8 @@ const lnPosCfg=(cfg,posId)=>{
     const legacy=((cfg&&cfg.rates)||{})[posId];
     if(legacy!=null) out.base=Number(legacy)||0;
   }
-  ['base','dilig','otMult','shiftHrs','minHrs','offQuota','extraRate','jobRate'].forEach(k=>{ out[k]=Number(out[k]); if(isNaN(out[k])) out[k]=LN_PC_DEF(posId)[k]; });
+  ['base','dilig','otMult','shiftHrs','minHrs','offQuota','offPerWeek','extraRate','jobRate'].forEach(k=>{ out[k]=Number(out[k]); if(isNaN(out[k])) out[k]=LN_PC_DEF(posId)[k]; });
+  if(out.offMode!=='week') out.offMode='month';
   return out;
 };
 const LN_POS_SEED=[
@@ -6656,6 +6658,25 @@ const lnRateOf=(st,cfg,ym)=>{
   return (Number(st.custom)>0)? Number(st.custom) : pos;
 };
 const lnMinTxt=(m)=> !m ? '–' : ((m>0?'+':'−') + Math.abs(m) + ' น.');
+const lnPrevYm=(ym)=>{ const y=+String(ym).slice(0,4), m=+String(ym).slice(5,7); return m===1? ((y-1)+'-12') : (y+'-'+String(m-1).padStart(2,'0')); };
+/* สถานะรายวันของคนหนึ่ง จาก fpScans ของเดือนนั้น — 'work' ทำงานที่ร้านนี้ · 'other' ไปทำร้านอื่น · 'open' สแกนไม่ครบ
+   · 'sick' ลาป่วย/อุบัติเหตุ (มีใบรับรอง) · 'off' หยุด/ลากิจ — ใช้คิดวันหยุดรายสัปดาห์ (รวมวันที่คาบเดือนก่อน) */
+function lnDayStat(F, d, pin, shopId, homeShop){
+  if(!F || !pin) return null;
+  const key=String(d);
+  const rec=((F.d||{})[key]||{})[pin];
+  const list=rec? fpClean(rec.t) : [];
+  let netMin=0;
+  for(let k=0;k+1<list.length;k+=2){ const a=attHM(list[k]), b=attHM(list[k+1]); if(a!=null&&b!=null){ let mm=b-a; if(mm<0)mm+=1440; netMin+=mm; } }
+  const hol=!!(((F.hol||{})[key]||{})[pin]);
+  const effRaw=((F.shop||{})[key]||{})[pin];
+  const effList=effRaw? String(effRaw).split(',').filter(Boolean) : [homeShop||shopId];
+  const lv=((F.leave||{})[key]||{})[pin];
+  if(netMin>0 || hol) return effList.indexOf(shopId)>=0? 'work' : 'other';
+  if(list.length%2===1) return 'open';
+  if(lv && lv.t==='sick') return 'sick';
+  return 'off';
+}
 
 /* ---- คำนวณเงินเดือนซักผ้า 1 สาขา 1 เดือน — อ่านตรงจาก fpScans ---- */
 function lnPayCalc(pay, ym, shopId, fp){
@@ -6683,8 +6704,10 @@ function lnPayCalc(pay, ym, shopId, fp){
     let days=0,holDays=0,holPay=0,otMin=0,missMin=0,lateDays=0,lateMin=0,shortDays=0,openDays=0,sickDays=0;
     let workMin=0, holMin=0;   /* ⏱ นาทีทำงานจริงรวม (โหมดรายชั่วโมง) */
     const daily=[]; const other={}; const offDays=[]; const lateList=[];
+    const dayStat={};   /* d → work/other/open/sick/off (ใช้กับโหมดหยุดรายสัปดาห์) */
     const fsch=(fp&&fp.sched)||{};
     for(let d=1;d<=nDays;d++){
+      dayStat[d]=lnDayStat(F, d, pin, shopId, st.shop);
       /* 📅 ตารางงานของวัน (ถ้ามี) แทนกะประจำ */
       const sv= pin? (((fsch[String(d)]||{})[pin])||'') : '';
       const sr=schedRange(sv);
@@ -6715,7 +6738,7 @@ function lnPayCalc(pay, ym, shopId, fp){
       }
       const hrs=netMin/60;
       const tIn=pairs[0].i, tOut=pairs[pairs.length-1].o;
-      if(partner && minHrs>0 && hrs<minHrs){ shortDays++; daily.push({d, tIn, tOut, hrs, short:true}); continue; }
+      if(partner && minHrs>0 && hrs<minHrs){ shortDays++; dayStat[d]='off'; daily.push({d, tIn, tOut, hrs, short:true}); continue; }
       const aIn=attHM(tIn), aOut=attHM(tOut);
       let dOt=0;
       if(hol){
@@ -6755,7 +6778,47 @@ function lnPayCalc(pay, ym, shopId, fp){
     const inMonth=(dt)=> !!dt && String(dt).slice(0,7)===ym;
     const partialMonth = inMonth(st.start) || inMonth(st.end);
     let base, offExcess=0, extraDays=0, dayRate=0, extraPay=0;
-    if(modeHour){
+    let weeks=null, tailDays=[];
+    const weekMode=(modeMonth && pc.offMode==='week');
+    if(weekMode && !partialMonth){
+      /* 📅 หยุดได้สัปดาห์ละ N วัน (เช่น เพ็ญ · สั่ง 1 ธ.ค. 69) — สัปดาห์ = จันทร์–อาทิตย์ · คิดในเดือนที่วันอาทิตย์อยู่
+         (สัปดาห์แรกที่คาบเดือนก่อน ใช้เวลาจาก fpScans เดือนก่อน = fp._prev · วันท้ายเดือนหลังอาทิตย์สุดท้าย ไปคิดเดือนหน้า)
+         · สัปดาห์ไหนไม่หยุด = ทำแทนวันหยุด (OT) +วัน × เรททำแทน · หยุดเกิน = หักรายวัน (ฐาน ÷ 26)
+         · ลาป่วย/อุบัติเหตุ (มีใบรับรอง ลงเป็น "ลาป่วย") ไม่หัก แต่ไม่นับเป็นวันทำงาน → ไม่ได้ OT
+         · ไปช่วยร้านอื่น / สแกนไม่ครบ = ไม่หักและไม่ได้ OT */
+      const per=Math.max(0, Number(pc.offPerWeek)||0);
+      const Y=+String(ym).slice(0,4), M=+String(ym).slice(5,7);
+      const pYm=lnPrevYm(ym), pN=ocPayDays(pYm), Fp=(F&&F._prev)||null;
+      dayRate=rate/(cfg.divisor||26);
+      weeks=[];
+      let lastSun=0;
+      for(let s=1;s<=nDays;s++){
+        if(new Date(Y,M-1,s).getDay()!==0) continue;
+        lastSun=s;
+        let w=0,c=0,o=0,unk=0; const offs=[], sicks=[];
+        for(let k=s-6;k<=s;k++){
+          let stt, lab;
+          if(k>=1){ stt=dayStat[k]; lab=String(k); }
+          else {
+            const pd=pN+k; lab=pd+'/'+(+pYm.slice(5));
+            const dt=pYm+'-'+String(pd).padStart(2,'0');
+            stt=(st.start && dt<String(st.start))? null : (Fp? lnDayStat(Fp,pd,pin,shopId,st.shop) : null);
+          }
+          if(stt==='work') w++;
+          else if(stt==='sick'||stt==='other'||stt==='open'){ c++; if(stt==='sick') sicks.push(lab); }
+          else if(stt==null) unk++;
+          else { o++; offs.push(lab); }
+        }
+        const excess=Math.max(0, o-per);
+        const extra=(unk===0)? Math.max(0, w-(7-per)) : 0;   /* รู้ไม่ครบ 7 วัน (ก่อนเริ่มงาน/ไม่มีข้อมูลเดือนก่อน) → ไม่ให้ OT */
+        const fromLab= s-6>=1? String(s-6) : ((pN+s-6)+'/'+(+pYm.slice(5)));
+        weeks.push({ from:fromLab, to:s, w, c, o, unk, excess, extra, offs, sicks });
+        offExcess+=excess; extraDays+=extra;
+      }
+      for(let k=lastSun+1;k<=nDays;k++) tailDays.push(k);
+      extraPay=Math.round(extraDays*(Number(pc.extraRate)||0));
+      base=Math.max(0, Math.round(rate - offExcess*dayRate));
+    } else if(modeHour){
       /* ⏱ รายชั่วโมง: รวมนาทีทั้งเดือนก่อน แล้วค่อยคูณเรท → เศษนาทีทุกวันถูกจ่ายครบ ปัดเป็นบาทครั้งเดียวตอนท้าย */
       base=Math.round(workMin/60*rate);
       holPay=holMin/60*rate*2;
@@ -6788,7 +6851,7 @@ function lnPayCalc(pay, ym, shopId, fp){
     const missB=Math.round(missH*hourRate);
     holPay=Math.round(holPay);
     const workedDays=workedDays0;
-    const diligMinDays= modeMonth? Math.max(1,nDays-(Number(pc.offQuota)||0)) : (cfg.diligMinDays!=null? Number(cfg.diligMinDays):26);
+    const diligMinDays= modeMonth? Math.max(1,nDays-(weekMode? Math.round(nDays/7*(Number(pc.offPerWeek)||0)) : (Number(pc.offQuota)||0))) : (cfg.diligMinDays!=null? Number(cfg.diligMinDays):26);
     const diligAuto=(lateDays===0 && workedDays>=diligMinDays);
     let dl;
     if(dg[st.id]===0) dl=0;
@@ -6809,7 +6872,8 @@ function lnPayCalc(pay, ym, shopId, fp){
       otOn:!!pc.ot, otMult:(pc.otMult||2), diligOn:!!pc.diligOn, deduct:!!pc.deduct, shiftHrs,
       modeMonth, modeHour, workMin, holMin, partialMonth, sickDays, offQuota:(Number(pc.offQuota)||0), extraRate:(Number(pc.extraRate)||0), offExcess, extraDays, dayRate, extraPay,
       jobOn:!!pc.jobOn, jobN, jobB, jobRate:(Number(pc.jobRate)||0), bnNote:String(bnNote[st.id]||''),
-      bn, advList, advOnly, dedList, advT, dedT, net, toPay:net-advT, daily, home, offDays, lateList });
+      bn, advList, advOnly, dedList, advT, dedT, net, toPay:net-advT, daily, home, offDays, lateList,
+      weekMode:(weekMode && !partialMonth), weeks, tailDays, offPerWeek:(Number(pc.offPerWeek)||0) });
   });
   rows.sort((a,b)=> (a.home===b.home?0:(a.home?-1:1)) || String(a.st.name).localeCompare(b.st.name,'th'));
   const total=rows.reduce((s,r)=>s+r.net,0);
@@ -6820,6 +6884,8 @@ function lnPayCalc(pay, ym, shopId, fp){
 async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
   try{ if(document.fonts&&document.fonts.ready) await document.fonts.ready; }catch(e){}
   const fp=await db.collection('fpScans').doc(ym).get().then(s=>s.exists?(s.data()||{}):{}).catch(()=>({}));
+  const fpPrev=await db.collection('fpScans').doc(lnPrevYm(ym)).get().then(s=>s.exists?(s.data()||{}):null).catch(()=>null);
+  if(fpPrev) fp._prev=fpPrev;
   const calc=lnPayCalc(pay,ym,shopId,fp);
   const r=calc.rows.find(x=>x.st.id===stId); if(!r) return;
   const daysRows=r.daily;
@@ -6828,9 +6894,10 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
   /* ---- บัญชีสรุป: รายได้ → หัก → ค่าจ้าง → เบิกไปแล้ว → คงเหลือ (เลขแต่ละตัวโผล่ครั้งเดียว) ---- */
   const led=[];
   led.push({t:'sec',label:'รายได้',col:'#2E7D32'});
-  led.push({t:'row',label: r.modeMonth? ('ฐานเหมาเดือน'+(r.partialMonth? ' · 🌱 เริ่ม/ออกงานเดือนนี้ (ฐาน ÷ '+calc.nDays+' × '+(r.workedDays+(r.sickDays||0))+' วัน)' : (' (ต้องเข้า '+r.diligMinDays+' วัน · เข้าจริง '+r.workedDays+(r.sickDays? ' + ป่วย '+r.sickDays:'')+(r.offExcess? ' · หยุดเกิน '+r.offExcess+' วัน':'')+')')))
+  const wkTxt=(f)=> (r.weeks||[]).filter(f).map(w=>w.from+'–'+w.to).join(', ');
+  led.push({t:'row',label: r.weekMode? ('ฐานเหมาเดือน (หยุดได้สัปดาห์ละ '+r.offPerWeek+' วัน'+(r.offExcess? ' · หยุดเกิน '+r.offExcess+' วัน ['+wkTxt(w=>w.excess>0)+'] −'+num0(r.dayRate)+'/วัน':'')+')') : r.modeMonth? ('ฐานเหมาเดือน'+(r.partialMonth? ' · 🌱 เริ่ม/ออกงานเดือนนี้ (ฐาน ÷ '+calc.nDays+' × '+(r.workedDays+(r.sickDays||0))+' วัน)' : (' (ต้องเข้า '+r.diligMinDays+' วัน · เข้าจริง '+r.workedDays+(r.sickDays? ' + ป่วย '+r.sickDays:'')+(r.offExcess? ' · หยุดเกิน '+r.offExcess+' วัน':'')+')')))
       : (r.modeHour? ('ค่าแรงรายชั่วโมง · '+hmOfMin(r.workMin)+' ชม. ('+ocFmt(r.workMin/60,2)+' ชม.) × '+num0(r.rate)+' ฿') : ('ฐานรายวัน · เข้า '+r.days+' วัน × '+num0(r.rate/(calc.cfg.divisor||26))+' ฿')), val:r.base});
-  if(r.extraDays) led.push({t:'row',label:'ทำแทนวันหยุด +'+r.extraDays+' วัน × '+num0(r.extraRate),val:r.extraPay});
+  if(r.extraDays) led.push({t:'row',label:(r.weekMode? ('สัปดาห์ที่ไม่หยุด (OT) ['+wkTxt(w=>w.extra>0)+'] +') : 'ทำแทนวันหยุด +')+r.extraDays+' วัน × '+num0(r.extraRate),val:r.extraPay});
   if(r.jobOn && r.jobN) led.push({t:'row',label:'ค่าพับผ้า '+r.jobN+' งาน × '+num0(r.jobRate),val:r.jobB});
   if(r.otOn && (r.otH>0||r.otB>0)) led.push({t:'row',label:'OT '+(r.otH||0)+' ชม. × '+(r.otMult||2)+' เท่า'+(r.modeHour?' (ส่วนเพิ่ม)':''),val:r.otB});
   if(r.holPay>0) led.push({t:'row',label:'วันหยุด ค่าแรง ×2'+(r.modeHour? ' ('+hmOfMin(r.holMin)+' ชม.)' : ' ('+r.holDays+' วัน)'),val:r.holPay});
@@ -7295,10 +7362,18 @@ function LnStaffPanel({ shop, user, toast }){
                     {e.payMode==='hour' && <span className="text-[11px]" style={{color:'var(--muted)',flexBasis:'100%'}}>ค่าแรง = นาทีทำงานจริงทั้งเดือน ÷ 60 × เรท (เศษนาทีไม่ตัดทิ้ง) · ตั้งเรทรายคนได้ที่ "ฐานกำหนดเอง" ของแต่ละคน · วันหยุด×2 ต่อชั่วโมง · OT จ่ายเฉพาะส่วนเพิ่ม · ไม่มีหักชม.ขาด · ลาป่วยไม่ได้ค่าแรง</span>}
                     {e.payMode==='month' && <React.Fragment>
                       <span className="text-[11.5px]" style={{color:'var(--muted)'}}>หยุดได้</span>
-                      <input className="num" style={{...NUMW,width:40}} inputMode="numeric" value={e.offQuota!=null? e.offQuota:''} onChange={ev=>setPC(p.id,'offQuota',ev.target.value)}/>
-                      <span className="text-[11.5px]" style={{color:'var(--muted)'}}>วัน · ทำแทน</span>
+                      {[['month','เดือนละ'],['week','สัปดาห์ละ']].map(([wk,wl])=>{ const on=((e.offMode||'month')===wk); return (
+                        <button key={wk} className="press kanit text-[12px] px-2 py-0.5 rounded-full"
+                          style={ on? {background:'var(--primary)',color:'#fff',border:'none'}:{background:'var(--card)',border:'1px solid var(--line)',color:'var(--muted)'} }
+                          onClick={()=>setPC(p.id,'offMode',wk)}>{wl}</button>
+                      ); })}
+                      {e.offMode==='week'
+                        ? <input className="num" style={{...NUMW,width:40}} inputMode="numeric" value={e.offPerWeek!=null? e.offPerWeek:1} onChange={ev=>setPC(p.id,'offPerWeek',ev.target.value)}/>
+                        : <input className="num" style={{...NUMW,width:40}} inputMode="numeric" value={e.offQuota!=null? e.offQuota:''} onChange={ev=>setPC(p.id,'offQuota',ev.target.value)}/>}
+                      <span className="text-[11.5px]" style={{color:'var(--muted)'}}>วัน · {e.offMode==='week'? 'ไม่หยุด (OT)' : 'ทำแทน'}</span>
                       <input className="num" style={{...NUMW,width:52}} inputMode="numeric" value={e.extraRate!=null? e.extraRate:''} onChange={ev=>setPC(p.id,'extraRate',ev.target.value)}/>
                       <span className="text-[11.5px]" style={{color:'var(--muted)'}}>฿/วัน</span>
+                      {e.offMode==='week' && <span className="text-[11px]" style={{color:'var(--muted)',flexBasis:'100%'}}>สัปดาห์ = จันทร์–อาทิตย์ (คิดในเดือนที่วันอาทิตย์อยู่) · สัปดาห์ไหนไม่หยุด = ได้ OT · หยุดเกิน = หักรายวัน (ฐาน ÷ 26) · ลาป่วย/อุบัติเหตุมีใบรับรอง (ลงเป็น "ลาป่วย") ไม่หัก แต่ไม่นับเป็นวันทำงาน</span>}
                     </React.Fragment>}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
@@ -7669,8 +7744,9 @@ function LnPayPanel({ shop, user, toast }){
     let stop=false;
     setFp(null);
     if(!db){ setFp({}); return; }
-    db.collection('fpScans').doc(ym).get()
-      .then(s=>{ if(!stop) setFp(s.exists?(s.data()||{}):{}); })
+    /* โหลดเดือนก่อนด้วย (fp._prev) — ใช้กับคนที่หยุดรายสัปดาห์ สัปดาห์แรกที่คาบเดือนก่อน */
+    Promise.all([ db.collection('fpScans').doc(ym).get(), db.collection('fpScans').doc(lnPrevYm(ym)).get().catch(()=>null) ])
+      .then(([s,p])=>{ if(stop) return; const o=s.exists?(s.data()||{}):{}; if(p&&p.exists) o._prev=(p.data()||{}); setFp(o); })
       .catch(()=>{ if(!stop) setFp({}); });
     return ()=>{ stop=true; };
   },[ym]);
@@ -7757,7 +7833,9 @@ function LnPayPanel({ shop, user, toast }){
       {calc.rows.map(r=>{
         const isOpen=(open===r.st.id);
         const sub=r.pos.name+' · เข้า '+r.days+' วัน'+(r.holDays? ' · วันหยุด×2 '+r.holDays+' วัน':'')+(r.sickDays? ' · ป่วย '+r.sickDays:'')+(r.lateDays? ' · สาย '+r.lateDays+'ว':'')+(r.shortDays? ' · ตัด '+r.shortDays+'ว (<'+r.minHrs+'ชม.)':'')+(r.openDays? ' · ⚠️เวลาไม่ครบ '+r.openDays+'ว':'')+(r.rate<=0? ' · ⚠️ ยังไม่ตั้งเรท':'');
-        const baseLab = r.modeMonth
+        const baseLab = r.weekMode
+          ? ('ฐานเหมาเดือน · หยุดได้สัปดาห์ละ '+r.offPerWeek+' วัน'+(r.offExcess? ' (หยุดเกิน '+r.offExcess+' วัน −'+ocFmt(Math.round(r.dayRate),0)+'/วัน)':''))
+          : r.modeMonth
           ? ('ฐานเหมาเดือน'+(r.partialMonth? ' · 🌱 คิดตามวันจริง ('+(r.workedDays+(r.sickDays||0))+'/'+calc.nDays+' วัน)' : ' · เข้า '+r.workedDays+'/'+r.diligMinDays+' วัน'+(r.offExcess? ' (หยุดเกิน '+r.offExcess+' วัน −'+ocFmt(Math.round(r.dayRate),0)+'/วัน)':'')))
           : (r.modeHour
             ? ('⏱ '+hmOfMin(r.workMin)+' ชม. ('+ocFmt(r.workMin/60,2)+' ชม.) × '+ocFmt(r.rate,r.rate%1?2:0)+' ฿/ชม.')
@@ -7787,7 +7865,19 @@ function LnPayPanel({ shop, user, toast }){
               <div style={{padding:'0 12px 12px',borderTop:'1px dashed var(--line)'}}>
                 <div className="kanit text-[11px] mt-2 mb-0.5" style={{color:'#15803D',fontWeight:700}}>รายได้</div>
                 <OCLn label={baseLab} val={r.base}/>
-                {r.extraDays>0 && <OCLn label={'ทำแทนวันหยุด +'+r.extraDays+' วัน × '+ocFmt(r.extraRate,0)} val={r.extraPay}/>}
+                {r.extraDays>0 && <OCLn label={(r.weekMode? 'สัปดาห์ที่ไม่หยุด (OT) +' : 'ทำแทนวันหยุด +')+r.extraDays+' วัน × '+ocFmt(r.extraRate,0)} val={r.extraPay}/>}
+                {r.weekMode && (r.weeks||[]).length>0 && (
+                  <div className="text-[11.5px] rounded-lg mt-1 mb-1" style={{background:'var(--soft)',padding:'6px 9px',color:'var(--muted)',lineHeight:1.6}}>
+                    <div className="kanit" style={{fontWeight:600,color:'var(--ink)'}}>📅 รายสัปดาห์ (จ–อา · หยุดได้ {r.offPerWeek} วัน)</div>
+                    {r.weeks.map(w=>(
+                      <div key={w.to} className="flex justify-between gap-2">
+                        <span>{w.from}–{w.to} · ทำ {w.w} วัน{w.o? ' · หยุด '+w.o+' ('+w.offs.join(', ')+')' : ''}{w.c? ' · ป่วย/อื่น '+w.c : ''}{w.unk? ' · ไม่มีข้อมูล '+w.unk : ''}</span>
+                        <b className="num" style={{color: w.extra? '#2E7D32' : (w.excess? '#B0483C' : 'var(--muted)')}}>{w.extra? 'OT +'+w.extra : (w.excess? 'หัก '+w.excess+' วัน' : 'ปกติ')}</b>
+                      </div>
+                    ))}
+                    {(r.tailDays||[]).length>0 && <div>วันที่ {r.tailDays.join(', ')} อยู่ในสัปดาห์ที่จบเดือนหน้า → ไปคิดเดือนหน้า</div>}
+                  </div>
+                )}
                 {r.jobOn && (
                   <OCLn val={r.jobB} label={
                     <span className="flex items-center gap-1 flex-wrap">ค่าพับผ้า
