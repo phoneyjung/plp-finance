@@ -6934,7 +6934,15 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
   const wkTxt=(f)=> (r.weeks||[]).filter(f).map(w=>w.from+'–'+w.to).join(', ');
   led.push({t:'row',label: r.weekMode? ('ฐานเหมาเดือน (หยุดได้สัปดาห์ละ '+r.offPerWeek+' วัน'+(r.offExcess? ' · หยุดเกิน '+r.offExcess+' วัน ['+wkTxt(w=>w.excess>0)+'] −'+num0(r.dayRate)+'/วัน':'')+')') : r.modeMonth? ('ฐานเหมาเดือน'+(r.partialMonth? ' · 🌱 เริ่ม/ออกงานเดือนนี้ (ฐาน ÷ '+calc.nDays+' × '+(r.workedDays+(r.sickDays||0))+' วัน)' : (' (ต้องเข้า '+r.diligMinDays+' วัน · เข้าจริง '+r.workedDays+(r.sickDays? ' + ป่วย '+r.sickDays:'')+(r.offExcess? ' · หยุดเกิน '+r.offExcess+' วัน':'')+')')))
       : (r.modeHour? ('ค่าแรงรายชั่วโมง · '+hmOfMin(r.workMin)+' ชม. ('+ocFmt(r.workMin/60,2)+' ชม.) × '+num0(r.rate)+' ฿') : ('ฐานรายวัน · เข้า '+r.days+' วัน × '+num0(r.rate/(calc.cfg.divisor||26))+' ฿')), val:r.base});
-  if(r.extraDays) led.push({t:'row',label:(r.weekMode? ('สัปดาห์ที่ไม่หยุด (OT) ['+wkTxt(w=>w.extra>0)+'] +') : 'ทำแทนวันหยุด +')+r.extraDays+' วัน × '+num0(r.extraRate),val:r.extraPay});
+  /* 📅 หยุดรายสัปดาห์: ชื่อสัปดาห์แบบไทย เช่น "26 ต.ค.–1 พ.ย." */
+  const MS=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+  const curM=MS[+ym.slice(5,7)-1];
+  const wkName=(w)=>{ const f=String(w.from); if(f.indexOf('/')>=0){ const pr=f.split('/'); return pr[0]+' '+MS[(+pr[1])-1]+'–'+w.to+' '+curM; } return f+'–'+w.to+' '+curM; };
+  if(r.extraDays){
+    if(r.weekMode){
+      (r.weeks||[]).filter(w=>w.extra>0).forEach(w=>led.push({t:'row',label:'OT สัปดาห์ '+wkName(w)+' · ไม่หยุดทั้งสัปดาห์ (ทำ '+w.w+' วัน)'+(w.extra>1? ' +'+w.extra+' วัน':''),val:Math.round(w.extra*(Number(r.extraRate)||0))}));
+    } else led.push({t:'row',label:'ทำแทนวันหยุด +'+r.extraDays+' วัน × '+num0(r.extraRate),val:r.extraPay});
+  }
   if(r.jobOn && r.jobN) led.push({t:'row',label:'ค่าพับผ้า '+r.jobN+' งาน × '+num0(r.jobRate),val:r.jobB});
   if(r.otOn && (r.otH>0||r.otB>0)) led.push({t:'row',label:'OT '+(r.otH||0)+' ชม. × '+(r.otMult||2)+' เท่า'+(r.modeHour?' (ส่วนเพิ่ม)':''),val:r.otB});
   if(r.holPay>0) led.push({t:'row',label:'วันหยุด ค่าแรง ×2'+(r.modeHour? ' ('+hmOfMin(r.holMin)+' ชม.)' : ' ('+r.holDays+' วัน)'),val:r.holPay});
@@ -6956,7 +6964,9 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
   const ledH=40+led.reduce((a,x)=>a+LH[x.t],0)+10;
   const hasBank=!!(r.st.bankAcc||r.st.bank||r.st.realName);
   const bankH=hasBank? 74 : 0;
-  const H=headH+sumH+colH+Math.max(1,daysRows.length)*rowH+18+ledH+bankH+footH+30;
+  const wkList=(r.weekMode? (r.weeks||[]) : []);
+  const bandN=wkList.length + ((r.weekMode && (r.tailDays||[]).length)? 1 : 0);
+  const H=headH+sumH+colH+Math.max(1,daysRows.length)*rowH+bandN*rowH+18+ledH+bankH+footH+30;
   const cv=document.createElement('canvas'); cv.width=W*2; cv.height=H*2;
   const g=cv.getContext('2d'); g.scale(2,2);
   const FN=(w,s)=>w+' '+s+'px Kanit, "Noto Sans Thai", sans-serif';
@@ -6967,7 +6977,7 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
   g.fillText('สลิปเงินเดือน · '+r.st.name,30,42);
   g.font=FN(400,16); g.fillStyle='#CFE2F5';
   g.fillText(shopName+' · '+ocPayLabel(ym)+' · '+((r.pos.emoji||'')+' '+r.pos.name),30,72);
-  g.fillText('ทำงาน '+r.workedDays+' วัน'+((r.offDays&&r.offDays.length)? (' · หยุด '+r.offDays.length+' วัน: '+ocPayRanges(r.offDays)) : '')+(r.sickDays? (' · ลาป่วย '+r.sickDays+' วัน (ได้เงิน)') : '')+(r.modeMonth&&r.partialMonth? ' (เริ่ม/ออกงานเดือนนี้ · คิดตามวันเข้าจริง ฐาน÷'+calc.nDays+'×'+r.workedDays+')' : '')+(r.modeMonth&&!r.partialMonth?(' (โควตาหยุด '+r.offQuota+(r.extraDays?(' · ทำแทน +'+r.extraDays+'ว ×'+r.extraRate):'')+(r.offExcess?(' · หยุดเกิน '+r.offExcess+'ว −'+Math.round(r.dayRate)+'/ว'):'')+')'):(r.holDays?(' (วันหยุด×2 '+r.holDays+' วัน)'):''))+(r.shortDays?(' · ตัด '+r.shortDays+' วัน (<'+r.minHrs+'ชม.)'):''),30,100);
+  g.fillText('ทำงาน '+r.workedDays+' วัน'+((r.offDays&&r.offDays.length)? (' · หยุด '+r.offDays.length+' วัน: '+ocPayRanges(r.offDays)) : '')+(r.sickDays? (' · ลาป่วย '+r.sickDays+' วัน (ได้เงิน)') : '')+(r.modeMonth&&r.partialMonth? ' (เริ่ม/ออกงานเดือนนี้ · คิดตามวันเข้าจริง ฐาน÷'+calc.nDays+'×'+r.workedDays+')' : '')+(r.weekMode? (' (หยุดได้สัปดาห์ละ '+r.offPerWeek+(r.extraDays? ' · ไม่หยุดทั้งสัปดาห์ '+(r.weeks||[]).filter(w=>w.extra>0).length+' สัปดาห์ = OT':'')+(r.offExcess? ' · หยุดเกิน '+r.offExcess+'ว':'')+')') : '')+(r.modeMonth&&!r.partialMonth&&!r.weekMode?(' (โควตาหยุด '+r.offQuota+(r.extraDays?(' · ทำแทน +'+r.extraDays+'ว ×'+r.extraRate):'')+(r.offExcess?(' · หยุดเกิน '+r.offExcess+'ว −'+Math.round(r.dayRate)+'/ว'):'')+')'):(r.holDays?(' (วันหยุด×2 '+r.holDays+' วัน)'):''))+(r.shortDays?(' · ตัด '+r.shortDays+' วัน (<'+r.minHrs+'ชม.)'):''),30,100);
   /* ยอดรับสิ้นเดือน มุมขวาบน (ตัวเดียวกับแถบล่าง) */
   g.textAlign='right'; g.font=FN(400,13.5); g.fillStyle='#CFE2F5'; g.fillText(advN?'คงเหลือรับสิ้นเดือน':'รับสิ้นเดือน',W-30,40);
   g.font=FN(800,28); g.fillStyle='#FFFFFF'; g.fillText(num(advN? r.toPay : r.net)+' ฿',W-30,74);
@@ -6977,7 +6987,35 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
   g.font=FN(600,14.5); g.fillStyle='#113D6C';
   cols.forEach(c=>{ g.textAlign=c[2]; g.fillText(c[0],c[1],ty0+27); });
   let y=ty0+colH;
+  /* 📅 แถบสรุปรายสัปดาห์ (โหมดหยุดสัปดาห์ละ N วัน) — ต่อท้ายวันอาทิตย์ของแต่ละสัปดาห์ */
+  let wkPtr=0;
+  const drawBand=(w)=>{
+    const ot=w.extra>0, ex=w.excess>0;
+    g.fillStyle= ot? '#E3F3E7' : (ex? '#FBE4E1' : '#E8EEF5'); g.fillRect(0,y,W,rowH);
+    g.fillStyle= ot? '#2E7D32' : (ex? '#B0483C' : '#4A5A6E'); g.fillRect(0,y,5,rowH);
+    g.font=FN(600,14); g.textAlign='left';
+    const det= w.o? ('หยุด '+w.o+' วัน ('+w.offs.join(', ')+')') : 'ไม่หยุดเลย';
+    g.fillText('สัปดาห์ '+wkName(w)+' · ทำ '+w.w+' วัน · '+det+(w.c? ' · ป่วย/อื่น '+w.c+' วัน' : '')+(w.unk? ' · ยังไม่ครบ' : ''),22,y+24);
+    g.textAlign='right'; g.font=FN(700,14.5);
+    g.fillText(ot? ('OT +'+num(w.extra*(Number(r.extraRate)||0))+' ฿') : (ex? ('หยุดเกิน '+w.excess+' วัน') : 'ปกติ'),cols[4][1],y+24);
+    y+=rowH;
+  };
+  const flushBands=(uptoDay)=>{ while(wkPtr<wkList.length && wkList[wkPtr].to<=uptoDay){ drawBand(wkList[wkPtr]); wkPtr++; } };
   daysRows.forEach((o,i)=>{
+    if(wkList.length) flushBands(o.d-1);
+    drawDay(o,i);
+    if(wkList.length) flushBands(o.d);
+  });
+  if(wkList.length){
+    flushBands(99);
+    if((r.tailDays||[]).length){
+      g.fillStyle='#F3EFE6'; g.fillRect(0,y,W,rowH);
+      g.font=FN(400,13.5); g.fillStyle='#8A8072'; g.textAlign='left';
+      g.fillText('วันที่ '+r.tailDays.join(', ')+' '+curM+' อยู่ในสัปดาห์ที่จบเดือนหน้า → ไปคิดในเงินเดือนเดือนหน้า',22,y+24);
+      y+=rowH;
+    }
+  }
+  function drawDay(o,i){
     if(o.off){
       g.fillStyle= i%2? '#ECE7DB':'#F3EFE6'; g.fillRect(0,y,W,rowH);
       g.font=FN(400,14); g.fillStyle= o.schedAbs? '#B0483C' : '#B7A88F';
@@ -7003,7 +7041,7 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
       g.fillText(nts.join(' · '),cols[4][1],y+24);
     }
     y+=rowH;
-  });
+  }
   if(!daysRows.length){ g.font=FN(400,14); g.fillStyle='#9AA1AB'; g.textAlign='center'; g.fillText('ไม่มีข้อมูลเวลาในเดือนนี้',W/2,y+24); y+=rowH; }
   /* ---- บัญชีสรุปเงินเดือน ---- */
   y+=18;
