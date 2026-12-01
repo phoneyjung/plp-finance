@@ -3267,6 +3267,7 @@ function ocPayCalc(pay,ym){
     if(!st || st.kind!=='partner') return 0;
     return (st.minHrs!=null && st.minHrs!=='')? Number(st.minHrs) : (cfg.partnerMinHrs!=null? Number(cfg.partnerMinHrs) : 5);
   };
+  const shopOffArr=m.shopOff||{};   /* 🏪 วันที่ร้านสั่งหยุด (ลูกค้าน้อย/ปิดเทอม) — จ่าย cfg.shopOffPct% (ค่าเริ่ม 75 · สั่ง 1 ธ.ค. 69) */
   const sickArr=m.sick||{};   /* 🤒 วันลาป่วย/อุบัติเหตุ (แม่บ้าน + พนักงานประจำ: ได้เงิน ไม่ตัดเป็นวันหยุด · ไม่นับ OT/คอม) — เติมจากแท็บเวลาอัตโนมัติ */
   const shortDay={};   /* shortDay[d][id] = true ถ้าทำไม่ถึงขั้นต่ำ */
   for(let d=1;d<=nDays;d++){
@@ -3324,6 +3325,11 @@ function ocPayCalc(pay,ym){
     let sickDays=0;
     /* เจ้าของสั่ง 1 ธ.ค. 69: อุบัติเหตุ/ลาป่วย ไม่ตัดเป็นวันหยุด — ใช้กับแม่บ้านและพนักงานประจำ (หุ้นส่วนคิดตามวันทำจริงเหมือนเดิม) */
     if(isMaid || st.kind==='staff'){ for(let d=1;d<=nDays;d++){ if(((sickArr[d]||[]).indexOf(st.id))>=0 && perDay[d].ids.indexOf(st.id)<0) sickDays++; } }
+    /* 🏪 ร้านสั่งหยุด (พนักงานประจำ): จ่าย % ของค่าแรงรายวัน · นับเป็นวันมาทำงานของเบี้ยขยัน · ไม่ได้คอม/OT
+       เติมได้แค่ให้ครบ 26 วัน (รวมวันทำ + ลาป่วย) ไม่เกินเงินเดือน */
+    let shopDays=0, shopCredit=0, shopPay=0;
+    const shopPct=(cfg.shopOffPct!=null && !isNaN(Number(cfg.shopOffPct)))? Number(cfg.shopOffPct) : 75;
+    if(st.kind==='staff'){ for(let d=1;d<=nDays;d++){ if(((shopOffArr[d]||[]).indexOf(st.id))>=0 && perDay[d].ids.indexOf(st.id)<0 && ((sickArr[d]||[]).indexOf(st.id))<0) shopDays++; } }
     let base, offDays=nDays-(days+holDays), offExcess=0;
     let extraDays=0, extraRate=0;
     if(quota!=null && !isNaN(quota) && partialMonth){
@@ -3344,6 +3350,9 @@ function ocPayCalc(pay,ym){
       const div=(cfg.divisor||26);
       const sickCredit=Math.min(sickDays, Math.max(0, div-days));
       base=Math.round(baseUsed/div*(days+sickCredit));
+      shopCredit=Math.min(shopDays, Math.max(0, div-days-sickCredit));
+      shopPay=Math.round(baseUsed/div*shopCredit*shopPct/100);
+      base+=shopPay;   /* รวมในฐาน (ตาราง/Excel/สลิปรวมยอดตรงกัน) · ป้ายฐานบอกแยกว่ามีร้านสั่งหยุดกี่วัน */
     }
     let otMin=0, missMin=0, missH=0;
     /* นับวันที่เข้าสาย — เทียบตารางงานของวันนั้นก่อน (months[ym].sched) ไม่มีค่อยใช้กะประจำในโปรไฟล์ */
@@ -3394,7 +3403,7 @@ function ocPayCalc(pay,ym){
     /* เบี้ยขยัน: ต้องทำงานครบขั้นต่ำ + ไม่สายเลยแม้แต่วันเดียว */
     const diligMinDays = (cfg.diligMinDays!=null? Number(cfg.diligMinDays) : 26);
     const workedDays = days + holDays;
-    const diligDaysOk = (workedDays >= diligMinDays);
+    const diligDaysOk = ((workedDays + shopCredit) >= diligMinDays);   /* วันที่ร้านสั่งหยุด นับเป็นวันมา */
     const diligAuto = (lateDays===0 && diligDaysOk);
     let dl;
     if(dg[st.id]===0) dl=0;                       /* กดปิดเอง */
@@ -3412,7 +3421,7 @@ function ocPayCalc(pay,ym){
     const bn=Number(bonus[st.id])||0;
     const net = base+com+otB+dl+bn+holPay-missB-dedT;
     const diligForced = (dg[st.id]===0 || dg[st.id]===1);
-    return { st, isMaid, days, holDays, holPay, baseUsed, base, com, otAuto, otMan, otH, otB, dl, bn, missH, missB, advT, advList, advOnly, dedList, dedT, quota, stdHrs, offDays, offExcess, extraDays, extraRate, net, toPay: net-advT, lateDays, lateMin, lateList, diligAuto, diligForced, workedDays, diligMinDays, diligDaysOk, isPartner, myMinHrs, shortDays, partialMonth, sickDays, otMin, otRestMin:(isMaid?0:otRestMin), missMin, missRestMin:(isMaid?0:missRestMin) };
+    return { st, isMaid, days, holDays, holPay, baseUsed, base, com, otAuto, otMan, otH, otB, dl, bn, missH, missB, advT, advList, advOnly, dedList, dedT, quota, stdHrs, offDays, offExcess, extraDays, extraRate, net, toPay: net-advT, lateDays, lateMin, lateList, diligAuto, diligForced, workedDays, diligMinDays, diligDaysOk, isPartner, myMinHrs, shortDays, partialMonth, sickDays, shopDays, shopCredit, shopPay, shopPct, otMin, otRestMin:(isMaid?0:otRestMin), missMin, missRestMin:(isMaid?0:missRestMin) };
   });
   const total=rows.reduce((s,r)=>s+r.net,0);
   const rev=cupsT*(cfg.avgPrice||0);
@@ -3576,7 +3585,8 @@ function ocPayAbsent(pay,ym,stId){
   const sk=((pay.months[ym]||{}).sick)||{};
   const row=(calc.rows||[]).find(function(x){ return x.st&&x.st.id===stId; });
   const sickPaid=!!(row&&row.sickDays);
-  for(let d=1;d<=calc.nDays;d++){ const pd=calc.perDay[d]; if(!pd||pd.ids.indexOf(stId)<0){ if(sickPaid && (sk[d]||[]).indexOf(stId)>=0) continue; if(!((els[d]||{})[stId])) abs.push(d); } }
+  const so=((pay.months[ym]||{}).shopOff)||{}; const shopPaid=!!(row&&row.shopCredit);   /* 🏪 วันร้านสั่งหยุดที่ได้เงิน ไม่นับเป็นวันหยุด */
+  for(let d=1;d<=calc.nDays;d++){ const pd=calc.perDay[d]; if(!pd||pd.ids.indexOf(stId)<0){ if(sickPaid && (sk[d]||[]).indexOf(stId)>=0) continue; if(shopPaid && (so[d]||[]).indexOf(stId)>=0) continue; if(!((els[d]||{})[stId])) abs.push(d); } }
   return { n:abs.length, text:ocPayRanges(abs) };
 }
 /* OT/ขาด ต่อวัน (กติกาข้อ 1 · พ.ย. 69): ชั่วโมงทำจริง (หลังหักพัก) เทียบกะมาตรฐานของคนนั้น (10 ชม. หรือที่ตั้งรายคน)
@@ -3660,7 +3670,7 @@ async function ocPayPersonImage(pay,ym,stId){
   led.push({t:'row',label: r.quota!=null
       ? (r.partialMonth? ('ฐานเงินเดือน · 🌱 เริ่ม/ออกงานเดือนนี้ (ฐาน ÷ '+calc.nDays+' × '+(r.days+r.holDays+(r.sickDays||0))+' วัน)')
                        : ('ฐานเหมาเดือน (หยุด '+r.offDays+'/'+r.quota+' วัน'+(r.offExcess>0?' · เกิน '+r.offExcess+' วัน':'')+(r.extraDays>0?' · ทำแทนวันหยุด +'+r.extraDays+' วัน':'')+')'))
-      : ('ฐานเงินเดือน · เข้า '+r.days+' วัน'+(r.sickDays? (' + ลาป่วย/อุบัติเหตุ '+r.sickDays+' วัน (ไม่หัก)') : '')), val:r.base});
+      : ('ฐานเงินเดือน · เข้า '+r.days+' วัน'+(r.sickDays? (' + ลาป่วย/อุบัติเหตุ '+r.sickDays+' วัน (ไม่หัก)') : '')+(r.shopCredit? (' + ร้านสั่งหยุด '+r.shopCredit+' วัน × '+r.shopPct+'% ('+num(r.shopPay)+')') : '')), val:r.base});
   if(!r.isMaid) led.push({t:'row',label:'คอมกองกลาง (แบ่งตามวันเข้ากะ)',val:r.com});
   if(!r.isMaid && (r.otH>0||r.otB>0)) led.push({t:'row',label:'OT '+(r.otH||0)+' ชม. × '+(pay.cfg.otMult||2)+' เท่า',val:r.otB});
   if(r.holPay>0) led.push({t:'row',label:'มาช่วยวันหยุด ค่าแรง ×2 ('+r.holDays+' วัน)',val:r.holPay});
@@ -3935,6 +3945,7 @@ const LEAVE_TYPES = [
   { id:'off',      label:'หยุดปกติ',  emoji:'🏠', color:'#9AA1AB' },
   { id:'sick',     label:'ลาป่วย',    emoji:'🤒', color:'#CE4A5A' },
   { id:'personal', label:'ลากิจ',     emoji:'📄', color:'#C68B4A' },
+  { id:'shop',     label:'ร้านสั่งหยุด', emoji:'🏪', color:'#7A5AA8' },   /* ร้านให้หยุด (ลูกค้าน้อย/ปิดเทอม) — Owl Cha จ่าย 75% (สั่ง 1 ธ.ค. 69) */
 ];
 const leaveInfo=(id)=> LEAVE_TYPES.find(x=>x.id===id) || LEAVE_TYPES[0];
 
@@ -5143,6 +5154,7 @@ function AttendPanel({ user }){
           {id:'off',      label:'หยุด',         emoji:'🏠', color:'#7A828C'},
           {id:'sick',     label:'ลาป่วย',       emoji:'🤒', color:'#C0566A'},
           {id:'personal', label:'ลากิจ',        emoji:'📄', color:'#C68B4A'},
+          {id:'shop',     label:'ร้านสั่งหยุด',  emoji:'🏪', color:'#7A5AA8'},
         ];
         const isWork=(statEdit.mode==='work'||statEdit.mode==='holiday');
         let netM=0; statEdit.pairs.forEach(pp=>{
@@ -5218,7 +5230,7 @@ function AttendPanel({ user }){
               <div>
                 <div className="text-[11.5px] mb-1" style={{color:'var(--muted)'}}>เหตุผล / บันทึก {statEdit.mode==='off'?'(ไม่จำเป็น)':''}</div>
                 <input className="kanit" style={{fontFamily:'inherit',fontSize:14,border:'1px solid var(--line)',borderRadius:9,padding:'9px 10px',background:'var(--card)',color:'var(--ink)',width:'100%',marginBottom:12}}
-                  placeholder={statEdit.mode==='sick'?'เช่น เป็นไข้ ไปหาหมอ': statEdit.mode==='personal'?'เช่น ไปธุระที่บ้าน':'เช่น วันหยุดประจำสัปดาห์'}
+                  placeholder={statEdit.mode==='sick'?'เช่น เป็นไข้ ไปหาหมอ': statEdit.mode==='shop'?'เช่น ปิดเทอม ลูกค้าน้อย (Owl Cha จ่าย 75%)': statEdit.mode==='personal'?'เช่น ไปธุระที่บ้าน':'เช่น วันหยุดประจำสัปดาห์'}
                   value={statEdit.note} onChange={e=>setStatEdit({...statEdit,note:e.target.value})}/>
                 <div className="text-[12px] mb-3" style={{color:'var(--muted)'}}>เลือกสถานะนี้จะลบเวลาเข้า-ออกของวันนั้นออก</div>
               </div>
@@ -6093,6 +6105,28 @@ function OCTabPay({ toast }){
             if(!ok3){ const ix3=sickM[d3].indexOf(sid3); if(ix3>=0){ sickM[d3].splice(ix3,1); ch=true; } }
           });
         });
+        /* 🏪 ดึงวัน "ร้านสั่งหยุด" จากแท็บเวลา → months.shopOff (เฉพาะวันที่นับเป็นของ Owl) — จ่าย 75% */
+        const shopOffM=m.shopOff||(m.shopOff={});
+        Object.keys(lvAll).forEach(function(d4){
+          Object.keys(lvAll[d4]||{}).forEach(function(pin4){
+            const lv4=(lvAll[d4]||{})[pin4];
+            if(!lv4 || lv4.t!=='shop') return;
+            const sid4=map[String(pin4)]; if(!sid4) return;
+            if(String(shopAt(d4,pin4)).split(',').indexOf('owlcha')<0) return;
+            const arr4=shopOffM[d4]||(shopOffM[d4]=[]);
+            if(arr4.indexOf(sid4)<0){ arr4.push(sid4); ch=true; }
+          });
+        });
+        Object.keys(shopOffM).forEach(function(d4){
+          (shopOffM[d4]||[]).slice().forEach(function(sid4){
+            const st4=(p.staff||[]).find(function(x){return x.id===sid4;});
+            const pin4= st4&&st4.fpId!=null&&st4.fpId!==''? String(st4.fpId):null;
+            if(!pin4) return;
+            const lv4=(lvAll[d4]||{})[pin4];
+            const ok4= lv4 && lv4.t==='shop' && String(shopAt(d4,pin4)).split(',').indexOf('owlcha')>=0;
+            if(!ok4){ const ix4=shopOffM[d4].indexOf(sid4); if(ix4>=0){ shopOffM[d4].splice(ix4,1); ch=true; } }
+          });
+        });
         /* 🧹 ตัดวันที่ effective shop ไม่มี owlcha ออกจากเงินเดือน Owl (กันคิดเงินผิด)
            ถ้ากลับไปติ๊ก 🧋 วันนั้น ข้อมูลจะไหลกลับเข้ามาเองจาก fpScans */
         const idToPin2={};
@@ -6459,7 +6493,7 @@ function OCTabPay({ toast }){
           const sub=role+' · เข้า '+r.days+' วัน'+(r.holDays>0?' +หยุด×2 '+r.holDays:'')+(r.shortDays>0? ' · ตัด '+r.shortDays+'ว (<'+r.myMinHrs+'ชม.)':'');
           const baseLab= r.quota!=null
             ? ('ฐานเหมา · หยุด '+r.offDays+'/'+r.quota+(r.offExcess>0?' (เกิน '+r.offExcess+')':'')+(r.extraDays>0?' · ทำแทน +'+r.extraDays+'ว×'+ocFmt(r.extraRate,0):''))
-            : ('ฐาน · เข้า '+r.days+' วัน');
+            : ('ฐาน · เข้า '+r.days+' วัน'+(r.sickDays? ' + ป่วย '+r.sickDays:'')+(r.shopCredit? ' + 🏪 ร้านสั่งหยุด '+r.shopCredit+' วัน×'+r.shopPct+'% ('+ocFmt(r.shopPay,0)+')':''));
           return (
             <div key={r.st.id} className="rounded-xl mb-2" style={{border:'1.5px solid '+(isOpen?'var(--primary)':'var(--line)'),background:'#fff'}}>
               <div className="press flex items-center gap-2" style={{padding:'9px 11px'}} onClick={()=>setOpenId(isOpen?null:r.st.id)}>
@@ -6587,7 +6621,9 @@ function OCTabPay({ toast }){
               <span>ราคาเฉลี่ย</span><OCPayIn value={cfg.avgPrice} onChange={v=>setCfg('avgPrice',v)} w="48px"/>
               <span>OT ×</span><OCPayIn value={cfg.otMult} onChange={v=>setCfg('otMult',v)} w="40px"/>
               <span>ชม./กะ</span><OCPayIn value={cfg.shiftHrs} onChange={v=>setCfg('shiftHrs',v)} w="40px"/>
+              <span>🏪 ร้านสั่งหยุด จ่าย (%)</span><OCPayIn value={cfg.shopOffPct!=null?cfg.shopOffPct:75} onChange={v=>setCfg('shopOffPct',v)} w="44px"/>
             </div>
+            <div className="text-[11px] mt-1" style={{color:'var(--muted)'}}>🏪 ร้านสั่งหยุด (ลูกค้าน้อย/ปิดเทอม): ลงในแท็บเวลาเป็น "ร้านสั่งหยุด" → จ่าย {cfg.shopOffPct!=null?cfg.shopOffPct:75}% ของ ฐาน ÷ {cfg.divisor||26} ต่อวัน · นับเป็นวันมาของเบี้ยขยัน · ไม่ได้คอม/OT · เติมได้จนครบ {cfg.divisor||26} วัน</div>
             <div className="text-[11px] mt-1" style={{color:'var(--muted)'}}>กติกา OT: ทำจริงเกินกะมาตรฐาน {cfg.shiftHrs||10} ชม./วัน (หลังหักพัก) = OT ×{cfg.otMult||2} ไม่ว่าตารางจะเขียนกะยาวแค่ไหน · ตั้งกะมาตรฐานรายคนได้ที่แท็บ 👥 พนักงาน · ตารางงานใช้เช็กสาย (เบี้ยขยัน) เท่านั้น</div>
             <div className="text-[11px] mt-2" style={{color:'var(--muted)'}}>OT ฿/ชม. = ฐาน ÷ ตัวหารวัน ÷ ชม.กะ × ตัวคูณ (เฟส1 ≈ {ocFmt(cfg.base1/(cfg.divisor||26)/(cfg.shiftHrs||10)*(cfg.otMult||2),1)} ฿/ชม.) · ฐานคิดตามวันเข้า = ฐาน ÷ ตัวหาร × วันเข้า</div>
           </div>
