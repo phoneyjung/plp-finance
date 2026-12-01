@@ -6995,7 +6995,8 @@ async function lnPaySlipImage(pay,ym,shopId,stId,shopName){
     g.fillStyle= ot? '#2E7D32' : (ex? '#B0483C' : '#4A5A6E'); g.fillRect(0,y,5,rowH);
     g.font=FN(600,14); g.textAlign='left';
     const det= w.o? ('หยุด '+w.o+' วัน ('+w.offs.join(', ')+')') : 'ไม่หยุดเลย';
-    g.fillText('สัปดาห์ '+wkName(w)+' · ทำ '+w.w+' วัน · '+det+(w.c? ' · ป่วย/อื่น '+w.c+' วัน' : '')+(w.unk? ' · ยังไม่ครบ' : ''),22,y+24);
+    const fpv=String(w.from).split('/'); const prevTxt= fpv.length>1? (' (รวม '+fpv[0]+'–'+new Date(+ym.slice(0,4),+ym.slice(5,7)-1,0).getDate()+' '+MS[(+fpv[1])-1]+')') : '';
+    g.fillText('สัปดาห์ '+wkName(w)+prevTxt+' · ทำ '+w.w+' วัน · '+det+(w.c? ' · ป่วย/อื่น '+w.c+' วัน' : '')+(w.unk? ' · ยังไม่ครบ' : ''),22,y+24);
     g.textAlign='right'; g.font=FN(700,14.5);
     g.fillText(ot? ('OT +'+num(w.extra*(Number(r.extraRate)||0))+' ฿') : (ex? ('หยุดเกิน '+w.excess+' วัน') : 'ปกติ'),cols[4][1],y+24);
     y+=rowH;
