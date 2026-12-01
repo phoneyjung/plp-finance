@@ -3326,7 +3326,7 @@ function ocPayCalc(pay,ym){
     /* เจ้าของสั่ง 1 ธ.ค. 69: อุบัติเหตุ/ลาป่วย ไม่ตัดเป็นวันหยุด — ใช้กับแม่บ้านและพนักงานประจำ (หุ้นส่วนคิดตามวันทำจริงเหมือนเดิม) */
     if(isMaid || st.kind==='staff'){ for(let d=1;d<=nDays;d++){ if(((sickArr[d]||[]).indexOf(st.id))>=0 && perDay[d].ids.indexOf(st.id)<0) sickDays++; } }
     /* 🏪 ร้านสั่งหยุด (พนักงานประจำ): จ่าย % ของค่าแรงรายวัน · นับเป็นวันมาทำงานของเบี้ยขยัน · ไม่ได้คอม/OT
-       เติมได้แค่ให้ครบ 26 วัน (รวมวันทำ + ลาป่วย) ไม่เกินเงินเดือน */
+       จ่ายครบทุกวันที่ร้านสั่ง (ไม่ตัดที่ 26 วัน — เช่น เดือน 31 วัน หยุดปกติ 4 + ร้านสั่ง 5 = มา 22 ต้องได้ 75% ครบ 5 วัน) */
     let shopDays=0, shopCredit=0, shopPay=0;
     const shopPct=(cfg.shopOffPct!=null && !isNaN(Number(cfg.shopOffPct)))? Number(cfg.shopOffPct) : 75;
     if(st.kind==='staff'){ for(let d=1;d<=nDays;d++){ if(((shopOffArr[d]||[]).indexOf(st.id))>=0 && perDay[d].ids.indexOf(st.id)<0 && ((sickArr[d]||[]).indexOf(st.id))<0) shopDays++; } }
@@ -3350,7 +3350,7 @@ function ocPayCalc(pay,ym){
       const div=(cfg.divisor||26);
       const sickCredit=Math.min(sickDays, Math.max(0, div-days));
       base=Math.round(baseUsed/div*(days+sickCredit));
-      shopCredit=Math.min(shopDays, Math.max(0, div-days-sickCredit));
+      shopCredit=shopDays;
       shopPay=Math.round(baseUsed/div*shopCredit*shopPct/100);
       base+=shopPay;   /* รวมในฐาน (ตาราง/Excel/สลิปรวมยอดตรงกัน) · ป้ายฐานบอกแยกว่ามีร้านสั่งหยุดกี่วัน */
     }
@@ -6623,7 +6623,7 @@ function OCTabPay({ toast }){
               <span>ชม./กะ</span><OCPayIn value={cfg.shiftHrs} onChange={v=>setCfg('shiftHrs',v)} w="40px"/>
               <span>🏪 ร้านสั่งหยุด จ่าย (%)</span><OCPayIn value={cfg.shopOffPct!=null?cfg.shopOffPct:75} onChange={v=>setCfg('shopOffPct',v)} w="44px"/>
             </div>
-            <div className="text-[11px] mt-1" style={{color:'var(--muted)'}}>🏪 ร้านสั่งหยุด (ลูกค้าน้อย/ปิดเทอม): ลงในแท็บเวลาเป็น "ร้านสั่งหยุด" → จ่าย {cfg.shopOffPct!=null?cfg.shopOffPct:75}% ของ ฐาน ÷ {cfg.divisor||26} ต่อวัน · นับเป็นวันมาของเบี้ยขยัน · ไม่ได้คอม/OT · เติมได้จนครบ {cfg.divisor||26} วัน</div>
+            <div className="text-[11px] mt-1" style={{color:'var(--muted)'}}>🏪 ร้านสั่งหยุด (ลูกค้าน้อย/ปิดเทอม): ลงในแท็บเวลาเป็น "ร้านสั่งหยุด" → จ่าย {cfg.shopOffPct!=null?cfg.shopOffPct:75}% ของ ฐาน ÷ {cfg.divisor||26} ต่อวัน · นับเป็นวันมาของเบี้ยขยัน · ไม่ได้คอม/OT</div>
             <div className="text-[11px] mt-1" style={{color:'var(--muted)'}}>กติกา OT: ทำจริงเกินกะมาตรฐาน {cfg.shiftHrs||10} ชม./วัน (หลังหักพัก) = OT ×{cfg.otMult||2} ไม่ว่าตารางจะเขียนกะยาวแค่ไหน · ตั้งกะมาตรฐานรายคนได้ที่แท็บ 👥 พนักงาน · ตารางงานใช้เช็กสาย (เบี้ยขยัน) เท่านั้น</div>
             <div className="text-[11px] mt-2" style={{color:'var(--muted)'}}>OT ฿/ชม. = ฐาน ÷ ตัวหารวัน ÷ ชม.กะ × ตัวคูณ (เฟส1 ≈ {ocFmt(cfg.base1/(cfg.divisor||26)/(cfg.shiftHrs||10)*(cfg.otMult||2),1)} ฿/ชม.) · ฐานคิดตามวันเข้า = ฐาน ÷ ตัวหาร × วันเข้า</div>
           </div>
