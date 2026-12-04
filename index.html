@@ -307,25 +307,66 @@ function taxFields(tax, amount){
     base   : Math.round((amt - (type === 'full' ? vat : 0)) * 100) / 100
   };
 }
-async function addTxn({shopId,kind,category,amount,method,note,by,photo,date,tax}){
+async function addTxn({shopId,kind,category,amount,method,note,by,photo,photos,date,tax}){
   const ds=date||today(), ym=ymOf(ds);
+  const pics=(photos&&photos.length)? photos.slice(0,RCPT_MAX) : (photo? [photo] : []);
   const ref=await db.collection('transactions').add({
     shopId, kind, category, amount:Number(amount), method, note:note||'',
-    date:ds, ym, skey:`${shopId}_${ym}`, by, source:'manual', hasPhoto:!!photo, ts:FieldValue.serverTimestamp(),
+    date:ds, ym, skey:`${shopId}_${ym}`, by, source:'manual', hasPhoto:pics.length>0, photoN:pics.length, ts:FieldValue.serverTimestamp(),
     ...taxFields(tax, amount)
   });
   monthCacheClear();
-  if(photo){ await db.collection('transactions').doc('rcpt_'+ref.id).set({ skey:`${shopId}_RCPT`, txnRef:ref.id, photo, ts:FieldValue.serverTimestamp() }); }
+  if(pics.length){ await saveReceipts(ref.id, shopId, pics, 0); }
   await writeLog(shopId, by, 'txn.add', `เพิ่ม${kind==='income'?'รายรับ':'รายจ่าย'} ${category} ${baht(Number(amount))}`, [{id:ref.id, before:null, after:{kind,category,amount:Number(amount),method,note:note||'',date:ds,hasPhoto:!!photo}}]);
   return ref.id;
 }
 async function getReceipt(txnId){ const d=await db.collection('transactions').doc('rcpt_'+txnId).get(); return d.exists?d.data().photo:null; }
+/* 📷 รูปหลักฐานแนบรายการ (ใบเสร็จ · บิล · สลิปโอน) — เก็บ 1 รูป/เอกสาร ใน transactions: rcpt_<id>, rcpt_<id>_2 … (Firestore จำกัด 1MB/เอกสาร)
+   รายการหลักมี hasPhoto + photoN · รูปเก่า (ก่อน v72) มีรูปเดียวที่ rcpt_<id> */
+const RCPT_MAX=6;
+const rcptDocId=(txnId,i)=> i===0? ('rcpt_'+txnId) : ('rcpt_'+txnId+'_'+(i+1));
+async function getReceipts(txnId,n){
+  const k=Math.max(1,Math.min(RCPT_MAX, Number(n)||1));
+  const ds=await Promise.all(Array.from({length:k},(_,i)=>db.collection('transactions').doc(rcptDocId(txnId,i)).get().catch(()=>null)));
+  return ds.filter(d=>d&&d.exists&&d.data().photo).map(d=>d.data().photo);
+}
+async function saveReceipts(txnId, shopId, photos, prevN){
+  for(let i=0;i<photos.length && i<RCPT_MAX;i++){
+    await db.collection('transactions').doc(rcptDocId(txnId,i)).set({ skey:`${shopId}_RCPT`, txnRef:txnId, idx:i, photo:photos[i], ts:FieldValue.serverTimestamp() });
+  }
+  for(let i=photos.length;i<Math.max(Number(prevN)||0,1) && i<RCPT_MAX;i++){ try{ await db.collection('transactions').doc(rcptDocId(txnId,i)).delete(); }catch(e){} }
+}
+async function delReceipts(txnId){ for(let i=0;i<RCPT_MAX;i++){ try{ await db.collection('transactions').doc(rcptDocId(txnId,i)).delete(); }catch(e){} } }
+/* แทนที่ชุดรูปของรายการเดิม (ตอนแก้ไข) แล้วอัปเดตจำนวนรูปในรายการหลัก */
+async function setTxnPhotos(txnId, shopId, photos, prevN, actor){
+  const pics=(photos||[]).slice(0,RCPT_MAX);
+  await saveReceipts(txnId, shopId, pics, prevN);
+  await db.collection('transactions').doc(txnId).update({ hasPhoto:pics.length>0, photoN:pics.length });
+  monthCacheClear();
+  try{ await writeLog(shopId, actor, 'txn.photo', 'แก้รูปหลักฐาน '+(Number(prevN)||0)+' → '+pics.length+' รูป', [{id:txnId, before:{photoN:Number(prevN)||0}, after:{photoN:pics.length}}]); }catch(e){}
+}
+/* ย่อรูปหลักฐานให้อ่านตัวหนังสือออก แต่ไม่เกิน ~700KB (ด้านยาว 1600px → ลดลงถ้ายังใหญ่) */
+async function resizeReceipt(file){
+  const steps=[[1600,0.74],[1400,0.68],[1200,0.62],[1000,0.58]];
+  let last=null;
+  for(const [mx,q] of steps){ last=await resizePhotoLong(file,mx,q); if(last.length<=950000) return last; }
+  return last;
+}
+function resizePhotoLong(file, maxSide, q){
+  return new Promise((res,rej)=>{
+    const img=new Image(); const url=URL.createObjectURL(file);
+    img.onload=()=>{ const sc=Math.min(1, maxSide/Math.max(img.width,img.height)); const w=Math.round(img.width*sc), h=Math.round(img.height*sc);
+      const c=document.createElement('canvas'); c.width=w; c.height=h; const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,w,h); g.drawImage(img,0,0,w,h);
+      URL.revokeObjectURL(url); try{ res(c.toDataURL('image/jpeg',q)); }catch(e){ rej(e); } };
+    img.onerror=()=>{ URL.revokeObjectURL(url); rej(new Error('โหลดรูปไม่สำเร็จ')); }; img.src=url;
+  });
+}
 async function delTxn(id, actor){
   let before=null;
   try{ const d=await db.collection('transactions').doc(id).get(); if(d.exists) before={...d.data()}; }catch(e){}
   await db.collection('transactions').doc(id).delete();
   monthCacheClear();
-  try{ await db.collection('transactions').doc('rcpt_'+id).delete(); }catch(e){}
+  await delReceipts(id);
   if(before){
     const cap=before.source==='capital';
     const lbl=cap ? `ลบ${before.kind==='withdraw'?'ถอนทุน':before.kind==='dividend'?'ปันผล':'เพิ่มทุน'} ${before.category||''} ${baht(before.amount||0)}`
@@ -427,7 +468,7 @@ async function revertLog(log, actor){
     if(op.col){ await alRevertOp(op); continue; }
     if(op.before==null){
       await db.collection('transactions').doc(op.id).delete();
-      try{ await db.collection('transactions').doc('rcpt_'+op.id).delete(); }catch(e){}
+      await delReceipts(op.id);
     } else {
       await db.collection('transactions').doc(op.id).set(op.before);
     }
@@ -8338,20 +8379,25 @@ function TxnRow({r,onDel,onView,onEdit,showDate}){
     {onEdit
       ? <button onClick={()=>onEdit(r)} className="press" style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:12, border:'none', background:'none', padding:0, textAlign:'left'}}>{content}</button>
       : <div style={{flex:1, minWidth:0, display:'flex', alignItems:'center', gap:12}}>{content}</div>}
-    {r.hasPhoto && <button onClick={()=>onView&&onView(r)} className="press" title="ดูใบเสร็จ" style={{border:'none',background:'var(--soft)',color:'var(--primary)',borderRadius:9,width:30,height:30,display:'grid',placeItems:'center',flexShrink:0}}><I.receipt/></button>}
+    {r.hasPhoto && <button onClick={()=>onView&&onView(r)} className="press" title="ดูรูปหลักฐาน" style={{border:'none',background:'var(--soft)',color:'var(--primary)',borderRadius:9,width:30,height:30,display:'grid',placeItems:'center',flexShrink:0,position:'relative'}}><I.receipt/>{(Number(r.photoN)||1)>1 && <span className="num" style={{position:'absolute',top:-5,right:-5,minWidth:16,height:16,borderRadius:99,background:'var(--primary)',color:'#fff',fontSize:10,fontWeight:700,display:'grid',placeItems:'center',padding:'0 3px'}}>{r.photoN}</span>}</button>}
     <div className="num" style={{fontSize:15, fontWeight:600, color:inc?'#16A34A':'#DC2626'}}>{inc?'+':'-'}{baht(r.amount).replace('฿','')}</div>
     {onDel && <button onClick={()=>onDel(r)} className="press" style={{border:'none',background:'none',color:'#C0C4CC',marginLeft:2}}><I.trash/></button>}
   </div>;
 }
 
 function ReceiptViewer({txn,onClose}){
-  const [src,setSrc]=useState(null); const [err,setErr]=useState(false);
-  useEffect(()=>{ (async()=>{ try{ const p=await getReceipt(txn.id); if(p) setSrc(p); else setErr(true); }catch(e){ setErr(true); } })(); },[txn.id]);
+  const [pics,setPics]=useState(null); const [err,setErr]=useState(false);
+  useEffect(()=>{ (async()=>{ try{ const ps=await getReceipts(txn.id, txn.photoN||1); if(ps.length) setPics(ps); else setErr(true); }catch(e){ setErr(true); } })(); },[txn.id]);
+  const fname=(i)=>('หลักฐาน-'+(txn.shopId||'')+'-'+(txn.date||'')+'-'+String(txn.category||'').replace(/[\\/:*?"<>|\s]+/g,'')+(pics&&pics.length>1?('-'+(i+1)):'')+'.jpg');
   return (
-    <div onClick={onClose} style={{position:'fixed',inset:0,zIndex:80,background:'rgba(0,0,0,.85)',display:'grid',placeItems:'center',padding:20,maxWidth:480,margin:'0 auto'}}>
-      <div onClick={e=>e.stopPropagation()} style={{display:'flex',flexDirection:'column',alignItems:'center',gap:12,maxWidth:'100%'}}>
-        <div style={{color:'#fff',fontSize:13,textAlign:'center'}}>{txn.category} · {baht(txn.amount)} · {txn.date}</div>
-        {src? <img src={src} alt="ใบเสร็จ" style={{maxWidth:'100%',maxHeight:'76vh',borderRadius:12,objectFit:'contain'}}/>
+    <div onClick={onClose} style={{position:'fixed',inset:0,zIndex:80,background:'rgba(0,0,0,.88)',overflowY:'auto',padding:'20px 16px',maxWidth:480,margin:'0 auto'}}>
+      <div onClick={e=>e.stopPropagation()} style={{display:'flex',flexDirection:'column',alignItems:'center',gap:12}}>
+        <div style={{color:'#fff',fontSize:13,textAlign:'center'}}>{txn.category} · {baht(txn.amount)} · {txn.date}{pics&&pics.length>1? ' · '+pics.length+' รูป' : ''}</div>
+        {pics? pics.map((p,i)=>(
+            <div key={i} style={{display:'flex',flexDirection:'column',alignItems:'center',gap:6,width:'100%'}}>
+              <img src={p} alt={'หลักฐาน '+(i+1)} style={{maxWidth:'100%',maxHeight:'78vh',borderRadius:12,objectFit:'contain',background:'#fff'}}/>
+              <a href={p} download={fname(i)} className="kanit" style={{color:'#fff',fontSize:13,textDecoration:'underline'}}>⬇ บันทึกรูป{pics.length>1?' '+(i+1):''}</a>
+            </div>))
           : err? <div style={{color:'#fff',padding:'40px 0'}}>ไม่พบรูป</div>
           : <div style={{color:'#fff',padding:'40px 0'}}>กำลังโหลด...</div>}
         <button onClick={onClose} className="kanit" style={{border:'none',background:'#fff',color:'#111',borderRadius:12,padding:'10px 26px',fontWeight:600}}>ปิด</button>
@@ -8535,8 +8581,16 @@ function EntrySheet({shop,user,initMode,initDate,editTxn,onClose,onSaved,toast})
   const [vatType,setVatType]=useState(editTxn?(editTxn.vatType||'none'):'none');
   const [vatStr,setVatStr]=useState(editTxn&&editTxn.vat?String(editTxn.vat):'');
   const [showTax,setShowTax]=useState(!!(editTxn&&editTxn.vatType&&editTxn.vatType!=='none'));
-  const [photo,setPhoto]=useState(null);
+  /* 📷 รูปหลักฐาน (หลายรูป · ทั้งรายรับ/รายจ่าย · แก้ไขได้) */
+  const prevPhotoN = editTxn&&editTxn.hasPhoto ? (Number(editTxn.photoN)||1) : 0;
+  const [photos,setPhotos]=useState([]);
+  const [photosDirty,setPhotosDirty]=useState(false);
+  const [photoLoading,setPhotoLoading]=useState(prevPhotoN>0);
   const [photoBusy,setPhotoBusy]=useState(false);
+  const [zoomPic,setZoomPic]=useState(null);
+  useEffect(()=>{ if(!(editTxn&&editTxn.hasPhoto)) return; let stop=false;
+    getReceipts(editTxn.id, prevPhotoN).then(ps=>{ if(!stop){ setPhotos(ps); setPhotoLoading(false); } }).catch(()=>{ if(!stop) setPhotoLoading(false); });
+    return ()=>{ stop=true; }; },[editTxn&&editTxn.id]);
   const [saving,setSaving]=useState(false);
   const [showCat,setShowCat]=useState(false);
   const photoRef=useRef();
@@ -8555,7 +8609,16 @@ function EntrySheet({shop,user,initMode,initDate,editTxn,onClose,onSaved,toast})
     if(t==='00'){ if(e===''||'+-*/'.includes(e.slice(-1))) return e; return e+'00'; }
     return e+t;
   }); };
-  const onPhoto=async(ev)=>{ const f=ev.target.files[0]; if(!f) return; setPhotoBusy(true); try{ const b=await resizePhoto(f,600,0.6); setPhoto(b);}catch(e){toast('ย่อรูปไม่สำเร็จ','err');} setPhotoBusy(false); ev.target.value=''; };
+  const onPhoto=async(ev)=>{
+    const fs=Array.from(ev.target.files||[]); ev.target.value=''; if(!fs.length) return;
+    const room=RCPT_MAX-photos.length; if(room<=0){ toast('แนบได้สูงสุด '+RCPT_MAX+' รูป','err'); return; }
+    setPhotoBusy(true); const add=[];
+    for(const f of fs.slice(0,room)){ try{ add.push(await resizeReceipt(f)); }catch(e){ toast('อ่านรูปไม่ได้ 1 รูป','err'); } }
+    if(add.length){ setPhotos(ps=>ps.concat(add).slice(0,RCPT_MAX)); setPhotosDirty(true); }
+    if(fs.length>room) toast('แนบได้สูงสุด '+RCPT_MAX+' รูป','err');
+    setPhotoBusy(false);
+  };
+  const removePhoto=(i)=>{ setPhotos(ps=>ps.filter((_,j)=>j!==i)); setPhotosDirty(true); };
   const addCatLocal=async(name,color,icon)=>{ try{ await addCat(shop.id,kind,name,color,icon); await loadCats(); setCat(name); setShowCat(false); toast('เพิ่มหมวดแล้ว'); }catch(e){ toast('เพิ่มไม่สำเร็จ','err'); } };
   const save=async()=>{
     const amount=Math.round(evalExpr(expr));
@@ -8569,11 +8632,13 @@ function EntrySheet({shop,user,initMode,initDate,editTxn,onClose,onSaved,toast})
       : null;
     setSaving(true);
     try{
+      if(photoBusy){ toast('รอย่อรูปเสร็จก่อน','err'); setSaving(false); return; }
       if(isEdit){
         await updateTxn(editTxn.id,{shopId:shop.id,kind,category:cat,amount,method:pay,note,date,by:{id:user.id,name:user.name},tax:taxPayload});
+        if(photosDirty) await setTxnPhotos(editTxn.id, shop.id, photos, prevPhotoN, {id:user.id,name:user.name});
         toast('แก้ไขรายการแล้ว'); onSaved&&onSaved();
       } else {
-        await addTxn({shopId:shop.id,kind,category:cat,amount,method:pay,note,by:{id:user.id,name:user.name},photo,date,tax:taxPayload});
+        await addTxn({shopId:shop.id,kind,category:cat,amount,method:pay,note,by:{id:user.id,name:user.name},photos,date,tax:taxPayload});
         toast(`บันทึก${mode==='inc'?'รายรับ':'รายจ่าย'} ${baht(amount)} แล้ว`); onSaved&&onSaved();
       }
     }catch(e){ toast('บันทึกไม่สำเร็จ','err'); setSaving(false); }
@@ -8590,10 +8655,6 @@ function EntrySheet({shop,user,initMode,initDate,editTxn,onClose,onSaved,toast})
           <button onClick={onClose} className="press" style={{border:'none',background:'none',color:'#fff',padding:8}}><I.back/></button>
           <div style={{flex:1,textAlign:'center',fontSize:13,opacity:.9}} className="kanit">{shop.name}</div>
           <div style={{width:40,textAlign:'right'}}>
-            {mode==='exp' && !isEdit && (<>
-              <input ref={photoRef} type="file" accept="image/*" onChange={onPhoto} style={{display:'none'}}/>
-              <button onClick={()=>photoRef.current.click()} className="press" style={{border:'none',background:'none',color:'#fff',padding:8,position:'relative'}}>{photoBusy?'…':<I.receipt/>}{photo&&<span style={{position:'absolute',top:5,right:5,width:8,height:8,borderRadius:99,background:'#FACC15'}}/>}</button>
-            </>)}
           </div>
         </div>
         <div style={{display:'flex',padding:'2px 14px 0'}}>
@@ -8657,7 +8718,29 @@ function EntrySheet({shop,user,initMode,initDate,editTxn,onClose,onSaved,toast})
             </div>
           )}
         </>)}
-        {mode==='exp' && photo && <div style={{display:'flex',gap:10,alignItems:'center',marginTop:10}}><img src={photo} alt="" style={{width:46,height:46,borderRadius:10,objectFit:'cover',border:'1px solid var(--line)'}}/><span style={{fontSize:12.5,color:'var(--muted)',flex:1}}>แนบรูปใบเสร็จแล้ว</span><button onClick={()=>setPhoto(null)} className="press kanit" style={{border:'1px solid var(--line)',background:'#fff',color:'#DC2626',borderRadius:9,padding:'6px 11px',fontSize:12.5,fontWeight:600}}>ลบ</button></div>}
+        {/* 📷 รูปหลักฐาน — ใบเสร็จ · บิล · สลิปโอน (เก็บไว้ทำบัญชี) */}
+        <input ref={photoRef} type="file" accept="image/*" multiple onChange={onPhoto} style={{display:'none'}}/>
+        <button onClick={()=>photoRef.current&&photoRef.current.click()} disabled={photoBusy||photoLoading} className="press kanit" style={{marginTop:10,width:'100%',display:'flex',alignItems:'center',gap:8,padding:'11px 0',border:'none',background:'none',color:photos.length?'var(--ink)':'var(--muted)',fontSize:14,textAlign:'left'}}>
+          <span style={{fontSize:16}}>📷</span>
+          <span style={{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+            {photoLoading? 'กำลังโหลดรูปหลักฐาน…' : photoBusy? 'กำลังย่อรูป…' : photos.length? ('รูปหลักฐาน '+photos.length+' รูป') : 'แนบรูปหลักฐาน (ใบเสร็จ · บิล · สลิปโอน)'}
+          </span>
+          <span style={{fontSize:19,color:'#C0C4CC',lineHeight:1}}>+</span>
+        </button>
+        {photos.length>0 && (
+          <div style={{display:'flex',gap:10,flexWrap:'wrap',paddingTop:2}}>
+            {photos.map((p,i)=>(
+              <div key={i} style={{position:'relative'}}>
+                <img src={p} alt="" onClick={()=>setZoomPic(p)} style={{width:66,height:66,borderRadius:10,objectFit:'cover',border:'1px solid var(--line)',display:'block'}}/>
+                <button onClick={()=>removePhoto(i)} className="press" aria-label="ลบรูป" style={{position:'absolute',top:-7,right:-7,width:23,height:23,borderRadius:99,border:'2px solid #fff',background:'#DC2626',color:'#fff',fontSize:13,lineHeight:1,display:'grid',placeItems:'center',padding:0}}>✕</button>
+              </div>
+            ))}
+            {photos.length<RCPT_MAX && <button onClick={()=>photoRef.current&&photoRef.current.click()} className="press" style={{width:66,height:66,borderRadius:10,border:'1.5px dashed #C0C4CC',background:'#fff',color:'var(--muted)',fontSize:24}}>+</button>}
+          </div>
+        )}
+        {zoomPic && <Portal><div onClick={()=>setZoomPic(null)} style={{position:'fixed',inset:0,zIndex:120,background:'rgba(0,0,0,.88)',display:'grid',placeItems:'center',padding:14}}>
+          <img src={zoomPic} alt="" style={{maxWidth:'100%',maxHeight:'88vh',borderRadius:10,objectFit:'contain'}}/>
+        </div></Portal>}
       </div>
 
       <div style={{padding:'8px 10px calc(10px + env(safe-area-inset-bottom))',background:'var(--soft)',borderTop:'1px solid var(--line)'}}>
